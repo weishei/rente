@@ -48,7 +48,9 @@ export function NumberField({ label, value, onChange, onClear, onDone, info, suf
             const el = e.target;
             const sig = countSignificant(el.value, el.selectionStart ?? el.value.length);
             let typed = el.value;
-            if (dec > 0 && /^-?\d+\.\d{1,2}$/.test(typed.trim())) typed = typed.trim().replace(".", ",");
+            // Beim Löschen nicht: aus "1.234" wird kurz "1.23", gemeint ist 123.
+            const deleting = (e.nativeEvent as InputEvent).inputType?.startsWith("delete");
+            if (dec > 0 && !deleting && /^-?\d+\.\d{1,2}$/.test(typed.trim())) typed = typed.trim().replace(".", ",");
             let formatted = formatDeInput(typed, dec);
             if (dec === 0) formatted = formatted.split(",")[0] ?? "";
             setRaw(formatted);
