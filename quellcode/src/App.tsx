@@ -3,7 +3,7 @@ import { ChevronRight, Moon, RotateCcw, Sun } from "lucide-react";
 import { SCENARIOS, computeAll, childPoints, insuredToday, officialValues, outdated, type Inputs, type Person, type Settings } from "@/lib/pension";
 import { coastAge, extraRateForTarget, levers, simulate } from "@/lib/sim";
 import { coastText, hints, level, pct, phases, verdict } from "@/lib/verdict";
-import { DEFAULT_STATE, fundGrowth, fundIssue, inheritIssue, load, loadDark, pauseIssue, openCount, partnerName, problem, save, saveDark, settingsOf, toInputs, type Extra, type State } from "@/lib/state";
+import { DEFAULT_STATE, fundGrowth, fundIssue, inheritEntries, load, loadDark, pauseIssue, openCount, partnerName, problem, save, saveDark, settingsOf, switchPartner, toInputs, type Extra, type State } from "@/lib/state";
 import { eur, nf } from "@/lib/format";
 import { InfoProvider, InfoTip } from "@/components/Info";
 import { NumberField } from "@/components/NumberField";
@@ -19,7 +19,7 @@ type Trial = { rate: number; retireAge: number; wish: number };
 function evaluate(inputs: Inputs) {
   const results = computeAll(inputs);
   const success = simulate(inputs, REAL).success;
-  const without = inputs.inherit ? simulate({ ...inputs, inherit: null }, REAL).success : null;
+  const without = inputs.inherit?.length ? simulate({ ...inputs, inherit: null }, REAL).success : null;
   return {
     inputs,
     results,
@@ -42,7 +42,7 @@ const info = {
   capital: "Alles, was du für später angelegt hast: Depot, ETFs, Fonds, Tagesgeld. Nicht das selbst bewohnte Zuhause und nicht den Notgroschen.",
   rate: "Was du heute jeden Monat für später zurücklegst, zum Beispiel per Sparplan.",
   retire: "In diesem Alter hörst du auf zu arbeiten. Mit Partnerin oder Partner hören beide im selben Jahr auf.",
-  wish: "So viel Geld soll im Ruhestand jeden Monat da sein, nach Steuern und in heutiger Kaufkraft. Mit Partnerin oder Partner: für beide zusammen.",
+  wish: "So viel Geld soll im Ruhestand jeden Monat da sein, nach Steuern und in heutiger Kaufkraft. Mit Partnerin oder Partner: für beide zusammen, nicht je Person.",
   gain: "Der Teil deines Kapitals, der Kursgewinn ist. Er wird später versteuert. Steht in deinem Depot.",
   insured: "Ab 35 Versicherungsjahren kannst du die Rente schon ab 63 bekommen, mit Abschlag. Es zählen nicht nur Beitragsjahre, sondern auch Schule und Studium ab 17 (bis zu 8 Jahre) und Kindererziehung. Leer heißt: Der Rechner zählt jedes Jahr ab deinem 17. Geburtstag. Hattest du Lücken, trag die Zahl aus deinem Versicherungsverlauf ein, den es kostenlos bei der Deutschen Rentenversicherung gibt. Jahre bis zum Ruhestand zählt der Rechner selbst dazu. Jahre ganz ohne Gehalt zählen nur mit, wenn du Kindererziehung angegeben hast.",
   growth: "Um wie viel Prozent du deine Sparrate jedes Jahr erhöhst.",
@@ -133,59 +133,30 @@ function PersonMore({ p, patch, fund }: { p: Person; patch: (p: Partial<Person>)
   );
 }
 
-function PartnerCard({ s, set, patch, done, setExtra }: { setExtra: (v: Partial<Extra>) => void; s: State; set: (p: Partial<State>) => void; patch: (p: Partial<Person>) => void; done: (f: string) => void }) {
-  const [asking, setAsking] = useState(false);
-  const [together, setTogether] = useState<number | null>(null);
-  const [error, setError] = useState(false);
+function PartnerCard({ s, set, patch, done, setExtra }: { s: State; set: (p: Partial<State>) => void; patch: (p: Partial<Person>) => void; done: (f: string) => void; setExtra: (v: Partial<Extra>) => void }) {
   return (
     <Card>
       <Toggle
         label="Mit Partnerin oder Partner"
         info="Ihr rechnet mit einem gemeinsamen Topf und hört im selben Jahr auf zu arbeiten. Die Rente beginnt je Person im eigenen Alter."
-        checked={s.partner || asking}
-        onChange={(on) => {
-          setError(false);
-          if (on) {
-            setTogether(null);
-            setAsking(true);
-          } else {
-            setAsking(false);
-            if (s.partner) set({ partner: false, wish: s.wishSingle ?? s.wish, wishSingle: null });
-          }
-        }}
+        checked={s.partner}
+        onChange={(on) => set(switchPartner(s, on))}
       />
-      {asking && !s.partner && (
-        <form
-          className="mt-3 grid gap-3 rounded-xl bg-secondary p-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!together) return setError(true);
-            set({ partner: true, wishSingle: s.wish, wish: together, edited: [...new Set([...s.edited, "p1.wish"])] });
-            setAsking(false);
-          }}
-        >
-          <p className="text-base font-semibold">Wie viel braucht ihr zusammen im Monat?</p>
-          <NumberField
-            label="Wunsch-Einkommen für beide"
-            suffix="€"
-            placeholder={`bisher ${nf(s.wish)} für dich`}
-            value={together}
-            onChange={(v) => {
-              setTogether(v);
-              setError(false);
-            }}
-            onClear={() => setTogether(null)}
-          />
-          <p aria-live="polite" className={`text-sm text-bad ${error ? "" : "hidden"}`}>
-            {error ? "Bitte einen Betrag eintragen." : ""}
-          </p>
-          <button type="submit" className="h-12 rounded-xl bg-primary text-base font-semibold text-primary-foreground">
-            Übernehmen
-          </button>
-        </form>
-      )}
       {s.partner && (
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 rounded-xl bg-secondary p-3 sm:col-span-2">
+            <p className="text-base font-semibold">Wie viel braucht ihr zusammen im Monat?</p>
+            <NumberField
+              required
+              label="Wunsch-Einkommen für beide"
+              suffix="€ / Monat"
+              placeholder={`bisher ${nf(s.wishSingle ?? s.wish)} für dich`}
+              value={s.wishPending ? null : s.wish}
+              onChange={(v) => set({ wish: v, wishPending: false, edited: [...new Set([...s.edited, "p1.wish"])] })}
+              onClear={() => set({ wishPending: true })}
+              info={info.wish}
+            />
+          </div>
           <TextField label="Name (freiwillig)" placeholder="Partner/in" value={s.name2} onChange={(v) => set({ name2: v })} />
           <PersonCore s={s} k="p2" patch={patch} done={done} setExtra={setExtra} />
         </div>
@@ -245,20 +216,29 @@ function ExtraFields({ x, p, stopAge, set, points }: { x: Extra; p: Person; stop
 }
 
 function InheritCard({ s, set }: { s: State; set: (p: Partial<State>) => void }) {
-  const issue = inheritIssue(s);
   return (
     <Card>
       <Toggle
         label="Erbe einrechnen"
-        info="Ist der Schalter an, zählt das Erbe in allen Ergebnissen mit. Ist er aus, spielt es keine Rolle. Trag nur deinen Anteil ein, nach Steuern und in heutiger Kaufkraft, und schätze lieber vorsichtig. Eine Immobilie zählt nur, wenn du sie verkaufen würdest. Der Rechner nimmt an, dass du das Geld komplett anlegst."
+        info="Ist der Schalter an, zählt das Erbe in allen Ergebnissen mit. Ist er aus, spielt es keine Rolle. Trag je Person nur den eigenen Anteil ein, nach Steuern und in heutiger Kaufkraft, und schätze lieber vorsichtig. Wer nichts erbt, lässt die Felder leer. Eine Immobilie zählt nur, wenn du sie verkaufen würdest. Der Rechner nimmt an, dass du das Geld komplett anlegst."
         checked={s.inheritOn}
         onChange={(v) => set({ inheritOn: v })}
       />
       {s.inheritOn && (
         <div className="mt-3 grid gap-3">
-          <NumberField required label="Betrag, dein Anteil" suffix="€" value={s.inheritAmount} onChange={(v) => set({ inheritAmount: v })} onClear={() => set({ inheritAmount: null })} />
-          <NumberField required label="Dein Alter dabei" suffix="Jahre" value={s.inheritAge} onChange={(v) => set({ inheritAge: v })} onClear={() => set({ inheritAge: null })} />
-          {issue && <p className="text-sm font-semibold text-mid">{issue}</p>}
+          {inheritEntries(s).map((x) => {
+            const own = x.who === 1;
+            const amount = own ? "inheritAmount" : "inherit2Amount";
+            const age = own ? "inheritAge" : "inherit2Age";
+            return (
+              <div key={x.who} className="grid gap-3">
+                {s.partner && <h3 className="text-base font-bold">{own ? "Dein Erbe" : `Erbe von ${partnerName(s)}`}</h3>}
+                <NumberField required={x.missing} label={own ? "Betrag, dein Anteil" : "Betrag, eigener Anteil"} suffix="€" placeholder={s.partner && !x.missing ? "keins" : undefined} value={x.amount} onChange={(v) => set({ [amount]: v })} onClear={() => set({ [amount]: null })} />
+                <NumberField required={x.missing} label={own ? "Dein Alter dabei" : `Alter von ${partnerName(s)} dabei`} suffix="Jahre" value={x.age} onChange={(v) => set({ [age]: v })} onClear={() => set({ [age]: null })} />
+                {x.issue && <p className="text-sm font-semibold text-mid">{x.issue}</p>}
+              </div>
+            );
+          })}
         </div>
       )}
     </Card>
@@ -492,6 +472,7 @@ export default function App() {
                   return (
                     <StepperRow key={k} label={s.partner ? "Deine Sparrate" : "Sparrate"} unit="€" step={50} value={s.p1.rate} min={0} max={20000} effect={effect} onChange={(v) => attempt({ rate: v })} />
                   );
+                if (s.partner && s.wishPending) return null;
                 return (
                   <StepperRow key={k} label={s.partner ? "Ihr braucht" : "Du brauchst"} unit="€" step={100} value={s.wish} min={100} max={50000} effect={effect} onChange={(v) => attempt({ wish: v })} />
                 );
@@ -541,7 +522,10 @@ export default function App() {
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <PersonCore s={s} k="p1" patch={person("p1")} done={done} setExtra={extra("x1")} />
               <NumberField label="Ruhestand mit" suffix="Jahren" value={s.retireAge} onChange={(v) => { setBefore(null); set({ retireAge: v }); }} info={info.retire} onDone={() => done("p1.retire")} example={!s.edited.includes("p1.retire")} />
-              <NumberField label={s.partner ? "Wunsch-Einkommen für beide" : "Wunsch-Einkommen im Ruhestand"} suffix="€ / Monat" value={s.wish} onChange={(v) => { setBefore(null); set({ wish: v }); }} info={info.wish} onDone={() => done("p1.wish")} example={!s.edited.includes("p1.wish")} />
+              {/* Mit Partner/in steht das gemeinsame Wunsch-Einkommen in deren Karte. */}
+              {!s.partner && (
+                <NumberField label="Wunsch-Einkommen im Ruhestand" suffix="€ / Monat" value={s.wish} onChange={(v) => { setBefore(null); set({ wish: v }); }} info={info.wish} onDone={() => done("p1.wish")} example={!s.edited.includes("p1.wish")} />
+              )}
             </div>
             {ok && hints(e.inputs, partnerName(s)).map((h) => (
               <p key={h} className="mt-3 rounded-xl bg-mid-soft px-3 py-2 text-sm">

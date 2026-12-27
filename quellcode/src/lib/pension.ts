@@ -55,7 +55,8 @@ export type Inputs = {
   mcSdAcc: number;
   mcSdWd: number;
   settings: Settings;
-  inherit?: Inheritance | null;
+  /** Ein Eintrag je Erbe. Leer oder null = kein Erbe. */
+  inherit?: Inheritance[] | null;
 };
 
 export type Scenario = {
@@ -123,6 +124,10 @@ export const taxRate = (kirche: boolean) => (kirche ? 0.2782 : 0.26375);
 
 export const activePersons = (i: Inputs): Person[] => (i.partner ? [i.p1, i.p2] : [i.p1]);
 
+/** Summe aller Erben im Jahr y ab heute (heutige Kaufkraft). */
+export const giftInYear = (i: Inputs, y: number) =>
+  (i.inherit ?? []).reduce((a, g) => a + (g.year === y ? g.amount : 0), 0);
+
 export const inPause = (p: Person, y: number) =>
   !!p.pause && p.age + y >= p.pause.from && p.age + y < p.pause.to;
 
@@ -154,7 +159,6 @@ export function accumulate(
 
   let cap = persons.reduce((a, p) => a + p.capital, 0);
   let contrib = persons.reduce((a, p) => a + Math.max(0, p.capital - p.gain), 0);
-  const inherit = inputs.inherit;
   let sum = 0;
   const path: { month: number; value: number }[] = [];
 
@@ -165,8 +169,9 @@ export function accumulate(
       sum = stopped
         ? 0
         : persons.reduce((a, p, i) => a + rateInYear(p, yearIndex, i === 0 ? (opts.extraRate ?? 0) : 0), 0);
-      if (inherit && inherit.year === yearIndex) {
-        const nominal = inherit.amount * Math.pow(1 + sc.infl / 100, yearIndex);
+      const gift = giftInYear(inputs, yearIndex);
+      if (gift > 0) {
+        const nominal = gift * Math.pow(1 + sc.infl / 100, yearIndex);
         cap += nominal;
         contrib += nominal;
       }
@@ -337,10 +342,11 @@ export function withdraw(
       ? Math.pow((1 + (opts.annualReturns[Math.floor(m / 12)] ?? 0) / 100) / (1 + sc.infl / 100), 1 / 12) -
         1
       : fixedReal;
-    if (inputs.inherit && m === (inputs.inherit.year - inputs.years) * 12) {
+    const gift = m % 12 === 0 ? giftInYear(inputs, inputs.years + m / 12) : 0;
+    if (gift > 0) {
       // Aufgebraucht bleibt aufgebraucht, aber Schulden werden nicht verrechnet.
-      cap = Math.max(0, cap) + inputs.inherit.amount;
-      if (useB) contribLeft += inputs.inherit.amount;
+      cap = Math.max(0, cap) + gift;
+      if (useB) contribLeft += gift;
     }
     let income = inputs.otherIncome;
     list.forEach((x, idx) => {

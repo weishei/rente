@@ -35,6 +35,10 @@ export type State = {
   wish: number;
   /** Bedarf vor dem Einschalten der Partnerin / des Partners. */
   wishSingle: number | null;
+  /** Gemeinsamer Bedarf, falls die zweite Person gerade ausgeschaltet ist. */
+  wishCouple: number | null;
+  /** Zweite Person ist an, aber der gemeinsame Bedarf fehlt noch. */
+  wishPending: boolean;
   otherIncome: number;
   ter: number;
   deductions: number;
@@ -52,6 +56,9 @@ export type State = {
   /** Eigener Anteil nach Steuern, heutige Kaufkraft. */
   inheritAmount: number | null;
   inheritAge: number | null;
+  /** Dasselbe für die zweite Person, Alter = ihr eigenes. */
+  inherit2Amount: number | null;
+  inherit2Age: number | null;
   x1: Extra;
   x2: Extra;
 };
@@ -66,6 +73,8 @@ export const DEFAULT_STATE: State = {
   endAge: d.p1.age + d.years + d.duration,
   wish: d.wish,
   wishSingle: null,
+  wishCouple: null,
+  wishPending: false,
   otherIncome: d.otherIncome,
   ter: d.ter,
   deductions: d.deductions,
@@ -80,6 +89,8 @@ export const DEFAULT_STATE: State = {
   inheritOn: false,
   inheritAmount: null,
   inheritAge: null,
+  inherit2Amount: null,
+  inherit2Age: null,
   x1: EMPTY,
   x2: EMPTY,
 };
@@ -99,12 +110,41 @@ export function settingsOf(s: State): Settings {
 
 const whole = (v: number, max: number) => Math.min(max, Math.max(0, Math.round(v || 0)));
 
-/** Warum das Erbe noch nicht mitzählt. null = zählt mit. */
-export function inheritIssue(s: State): string | null {
-  if (!s.inheritAmount || s.inheritAge === null) return "Zählt erst, wenn Betrag und Alter eingetragen sind.";
-  if (s.inheritAge < s.p1.age) return `Dein Alter dabei muss mindestens ${s.p1.age} sein.`;
-  if (s.inheritAge >= s.endAge) return `Dein Alter dabei muss unter ${s.endAge} liegen, bis dahin ist geplant.`;
-  return null;
+export type InheritEntry = {
+  who: 1 | 2;
+  amount: number | null;
+  age: number | null;
+  /** Dieses Erbe fehlt noch ganz oder teilweise. */
+  missing: boolean;
+  /** Warum es noch nicht mitzählt. null = zählt mit oder ist absichtlich leer. */
+  issue: string | null;
+  year: number | null;
+};
+
+/** Eigenes Erbe und, mit Partner/in, das der zweiten Person. Wer nichts erbt, lässt die Felder leer. */
+export function inheritEntries(s: State): InheritEntry[] {
+  const raw = [{ who: 1 as const, amount: s.inheritAmount, age: s.inheritAge, now: s.p1.age }];
+  const list = s.partner
+    ? [...raw, { who: 2 as const, amount: s.inherit2Amount, age: s.inherit2Age, now: s.p2.age }]
+    : raw;
+  const blank = (x: { amount: number | null; age: number | null }) => x.amount === null && x.age === null;
+  const allBlank = list.every(blank);
+  // Alter der zweiten Person, wenn die Planung endet
+  const end = s.endAge - s.p1.age;
+  return list.map(({ who, amount, age, now }) => {
+    const base = { who, amount, age, year: null };
+    if (blank({ amount, age }))
+      return allBlank && who === 1
+        ? { ...base, missing: true, issue: "Zählt erst, wenn Betrag und Alter eingetragen sind." }
+        : { ...base, missing: false, issue: null };
+    if (amount === 0) return { ...base, missing: false, issue: null };
+    if (amount === null || age === null)
+      return { ...base, missing: true, issue: "Zählt erst, wenn Betrag und Alter eingetragen sind." };
+    if (age < now) return { ...base, missing: false, issue: `Das Alter dabei muss mindestens ${now} sein.` };
+    if (age - now >= end)
+      return { ...base, missing: false, issue: `Das Alter dabei muss unter ${now + end} liegen, bis dahin ist geplant.` };
+    return { ...base, missing: false, issue: null, year: Math.round(age - now) };
+  });
 }
 
 /** Warum die Zeit mit weniger Einkommen noch nicht mitzählt. null = zählt mit. */
@@ -178,11 +218,27 @@ export function toInputs(s: State): Inputs {
     mcSdWd: s.mcSdWd,
     p1: withExtra({ ...s.p1, age }, s.x1, age + years, s.edited.includes("p1.ep")),
     p2: withExtra({ ...s.p2, age: age2 }, s.x2, age2 + years, s.edited.includes("p2.ep")),
-    inherit:
-      s.inheritOn && !inheritIssue(s) ? { amount: s.inheritAmount!, year: s.inheritAge! - age } : null,
+    inherit: s.inheritOn
+      ? inheritEntries(s).flatMap((x) => (x.year === null ? [] : [{ amount: x.amount!, year: x.year }]))
+      : null,
     years,
     duration: whole(s.endAge - (age + years), 80),
     settings: settingsOf(s),
+  };
+}
+
+/** Zweite Person ein- oder ausschalten. Beide Wunsch-Einkommen bleiben gemerkt. */
+export function switchPartner(s: State, on: boolean): Partial<State> {
+  if (on)
+    return s.wishCouple
+      ? { partner: true, wishSingle: s.wish, wish: s.wishCouple, wishPending: false }
+      : { partner: true, wishSingle: s.wish, wishPending: true };
+  return {
+    partner: false,
+    wishCouple: s.wishPending ? null : s.wish,
+    wish: s.wishSingle ?? s.wish,
+    wishSingle: null,
+    wishPending: false,
   };
 }
 
@@ -192,6 +248,7 @@ export const partnerName = (s: State) => s.name2.trim() || "Partner/in";
 export function problem(s: State): string | null {
   if (s.p1.age < 15 || s.p1.age > 100) return "Bitte dein Alter eintragen.";
   if (s.partner && (s.p2.age < 15 || s.p2.age > 100)) return `Bitte das Alter von ${partnerName(s)} eintragen.`;
+  if (s.partner && s.wishPending) return "Wie viel braucht ihr zusammen im Monat? Bitte unten eintragen.";
   if (!s.wish) return "Bitte dein Wunsch-Einkommen im Ruhestand eintragen.";
   if (s.retireAge < 30 || s.retireAge > 80) return "Bitte ein Ruhestandsalter zwischen 30 und 80 eintragen.";
   if (s.endAge <= Math.max(s.retireAge, s.p1.age) || s.endAge > 115)
@@ -242,7 +299,7 @@ const loadExtra = (x: Partial<Extra> = {}): Extra => ({
 
 /** Anzahl der Angaben, die noch Platzhalter oder leer sind. */
 export function openCount(s: State): number {
-  const known = (k: string) => s.edited.includes(k);
+  const known = (k: string) => s.edited.includes(k) && !(k === "p1.wish" && s.partner && s.wishPending);
   const person = (keys: string[], x: Extra) => {
     let n = keys.filter((k) => !known(k) && !(x.fundOn && /\.(salary|ep)$/.test(k))).length;
     const empty = (...v: (number | null)[]) => v.filter((q) => q === null).length;
@@ -254,7 +311,12 @@ export function openCount(s: State): number {
   return (
     person(CORE, s.x1) +
     (s.partner ? person(CORE2, s.x2) : 0) +
-    (s.inheritOn ? [s.inheritAmount, s.inheritAge].filter((q) => q === null).length : 0)
+    (s.inheritOn
+      ? inheritEntries(s).reduce(
+          (a, x) => a + (x.missing ? [x.amount, x.age].filter((q) => q === null).length : 0),
+          0,
+        )
+      : 0)
   );
 }
 
