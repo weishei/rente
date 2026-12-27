@@ -14,64 +14,49 @@ export function level(success: number): { word: string; tone: Tone } {
   return { word: "Sehr sicher", tone: "good" };
 }
 
-export function verdict(r: Result, success: number, inputs: Inputs): { title: string; text: string; tone: Tone } {
+/**
+ * Das Urteil. Ist ein Erbe eingerechnet, zählt es voll mit; "withoutGift" ist dann die
+ * Sicherheit ohne Erbe und bestimmt nur, ob "auch ohne Erbe" dabeisteht.
+ */
+export function verdict(
+  r: Result,
+  success: number,
+  inputs: Inputs,
+  withoutGift: number | null = null,
+): { title: string; text: string; tone: Tone } {
   const { tone } = level(success);
+  const gift = withoutGift !== null;
   const mine = inputs.partner ? "Euer Geld" : "Dein Geld";
   const end = inputs.p1.age + inputs.years + inputs.duration;
-  const enough = r.coverage >= 100 - 1e-9;
-  if (r.needed <= 0)
+  if (yearlyNeeds(inputs, r.scenario).every((x) => x <= 0))
     return {
       title: "Ja, es reicht",
       text: "Rente und weitere Einkünfte decken das Wunsch-Einkommen von Anfang an.",
       tone: "good",
     };
   if (tone === "good")
-    return { title: "Ja, es reicht", text: `${mine} hält auch bei vielen schwachen Börsenjahren bis ${end}.`, tone };
+    return {
+      title: !gift ? "Ja, es reicht" : level(withoutGift).tone === "good" ? "Ja, es reicht, auch ohne Erbe" : "Ja, es reicht mit Erbe",
+      text: `${mine} hält auch bei vielen schwachen Börsenjahren bis ${end}.`,
+      tone,
+    };
   if (tone === "mid")
-    return { title: "Es wird knapp", text: `Im Schnitt reicht es bis ${end}. In schwachen Börsenjahren wird es eng.`, tone };
-  if (enough)
-    return { title: "Reicht nur im Schnitt", text: `Läuft die Börse gleichmäßig, reicht es bis ${end}. Schwankt sie, oft nicht.`, tone };
+    return {
+      title: gift ? "Auch mit Erbe knapp" : "Es wird knapp",
+      text: `Im Schnitt reicht es bis ${end}. In schwachen Börsenjahren wird es eng.`,
+      tone,
+    };
+  if (r.coverage >= 100 - 1e-9)
+    return {
+      title: gift ? "Auch mit Erbe nur im Schnitt" : "Reicht nur im Schnitt",
+      text: `Läuft die Börse gleichmäßig, reicht es bis ${end}. Schwankt sie, oft nicht.`,
+      tone,
+    };
   return {
-    title: "Reicht noch nicht",
+    title: gift ? "Reicht auch mit Erbe nicht" : "Reicht noch nicht",
     text: `Im Schnitt ist ${inputs.partner ? "euer" : "dein"} Geld mit ${Math.floor(r.moneyLastsAge)} aufgebraucht. Geplant ist bis ${end}.`,
     tone,
   };
-}
-
-/** Urteil mit Erbe. "Ohne Erbe" steht immer zuerst, grün wird es nur, wenn es auch ohne reicht. */
-export function verdictBoth(
-  without: { r: Result; success: number },
-  withIt: { r: Result; success: number },
-  inputs: Inputs,
-): { title: string; text: string; tone: Tone } {
-  const a = level(without.success).tone;
-  const b = level(withIt.success).tone;
-  const end = inputs.p1.age + inputs.years + inputs.duration;
-  if (without.r.needed <= 0) return verdict(without.r, without.success, inputs);
-  if (a === "good")
-    return { title: "Ja, es reicht, auch ohne Erbe", text: "Das Erbe wäre ein zusätzliches Polster.", tone: "good" };
-  const until = (r: Result) => (r.depletedAge === null ? end : Math.floor(r.moneyLastsAge));
-  const compare =
-    until(without.r) === until(withIt.r)
-      ? `Im Schnitt reicht das Geld nur bis ${until(without.r)}, mit oder ohne Erbe.`
-      : `Im Schnitt reicht das Geld ohne Erbe bis ${until(without.r)}, mit Erbe bis ${until(withIt.r)}.`;
-  const same = without.r.depletedAge === null && withIt.r.depletedAge === null;
-  if (b === "good")
-    return a === "mid"
-      ? { title: "Ohne Erbe knapp, mit Erbe solide", text: "Ohne Erbe machen schwache Börsenjahre es eng.", tone: "mid" }
-      : { title: "Reicht nur mit Erbe", text: same ? "Ohne Erbe reicht es nur, wenn die Börse gleichmäßig läuft." : compare, tone: "mid" };
-  if (a === "mid")
-    return { title: "Es wird knapp, auch mit Erbe", text: "Im Schnitt reicht es, aber schwache Börsenjahre machen es eng.", tone: "mid" };
-  if (b === "mid")
-    return { title: "Auch mit Erbe nur knapp", text: same ? "Ohne Erbe reicht es nur, wenn die Börse gleichmäßig läuft." : compare, tone: "bad" };
-  return { title: "Reicht auch mit Erbe nicht", text: same ? "Im Schnitt reicht es, aber zu viele Börsenverläufe gehen schief." : compare, tone: "bad" };
-}
-
-/** Kurzform für die Spalten "ohne Erbe" und "mit Erbe". */
-export function coastShort(c: Coast): string {
-  if (c.stopYear === null) return "nein";
-  if (c.stopYear === 0) return "sofort";
-  return `ab ${c.stopAge}`;
 }
 
 export function coastText(c: Coast, inputs: Inputs, success: number): string {

@@ -2,7 +2,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Moon, Plus, RotateCcw, Sun } from "lucide-react";
 import { SCENARIOS, computeAll, childPoints, officialValues, outdated, type Inputs, type Person, type Settings } from "@/lib/pension";
 import { coastAge, extraRateForTarget, levers, simulate } from "@/lib/sim";
-import { coastShort, coastText, hints, level, pct, phases, verdict, verdictBoth } from "@/lib/verdict";
+import { coastText, hints, level, pct, phases, verdict } from "@/lib/verdict";
 import { CORE, CORE2, DEFAULT_STATE, inheritIssue, load, loadDark, pauseIssue, problem, save, saveDark, settingsOf, toInputs, type Extra, type State } from "@/lib/state";
 import { eur, nf } from "@/lib/format";
 import { InfoProvider, InfoTip } from "@/components/Info";
@@ -14,32 +14,23 @@ import { CapitalChart } from "@/components/CapitalChart";
 
 const REAL = SCENARIOS[1]!;
 
-/** Zahlen für die Details, wahlweise ohne oder mit Erbe. */
-function detail(inputs: Inputs) {
+/** Ist das Erbe eingeschaltet, zählt es in jeder Zahl mit. "without" ist nur der Vergleichswert. */
+function evaluate(inputs: Inputs) {
   const results = computeAll(inputs);
+  const success = simulate(inputs, REAL).success;
+  const without = inputs.inherit ? simulate({ ...inputs, inherit: null }, REAL).success : null;
   return {
     inputs,
     results,
-    r: results[1]!,
-    success: simulate(inputs, REAL).success,
+    success,
+    without,
+    v: verdict(results[1]!, success, inputs, without),
+    l: level(success),
     coast: coastAge(inputs, REAL),
-    others: [SCENARIOS[0]!, SCENARIOS[2]!].map((sc) => ({ sc, success: simulate(inputs, sc).success })),
-  };
-}
-
-function evaluate(full: Inputs) {
-  const inputs: Inputs = { ...full, inherit: null };
-  const base = detail(inputs);
-  const gift = full.inherit ? detail(full) : null;
-  return {
-    ...base,
-    base,
-    gift,
-    v: gift ? verdictBoth(base, gift, inputs) : verdict(base.r, base.success, inputs),
-    l: level(base.success),
     levers: levers(inputs, REAL),
     extra: extraRateForTarget(inputs, REAL),
     ph: phases(inputs, REAL),
+    others: [SCENARIOS[0]!, SCENARIOS[2]!].map((sc) => ({ sc, success: simulate(inputs, sc).success })),
   };
 }
 
@@ -193,7 +184,7 @@ function InheritCard({ s, set }: { s: State; set: (p: Partial<State>) => void })
     <Card>
       <Toggle
         label="Erbe einrechnen"
-        info="Zeigt das Urteil zusätzlich mit Erbe. Trag nur deinen Anteil ein, nach Steuern und in heutiger Kaufkraft, und schätze lieber vorsichtig. Eine Immobilie zählt nur, wenn du sie verkaufen würdest. Der Rechner nimmt an, dass du das Geld komplett anlegst."
+        info="Ist der Schalter an, zählt das Erbe in allen Ergebnissen mit. Ist er aus, spielt es keine Rolle. Trag nur deinen Anteil ein, nach Steuern und in heutiger Kaufkraft, und schätze lieber vorsichtig. Eine Immobilie zählt nur, wenn du sie verkaufen würdest. Der Rechner nimmt an, dass du das Geld komplett anlegst."
         checked={s.inheritOn}
         onChange={(v) => set({ inheritOn: v })}
       />
@@ -214,7 +205,6 @@ export default function App() {
   const [askReset, setAskReset] = useState(false);
   const [before, setBefore] = useState<number | null>(null);
   const [showBar, setShowBar] = useState(false);
-  const [withGift, setWithGift] = useState(false);
   const top = useRef<HTMLElement>(null);
 
   useEffect(() => save(s), [s]);
@@ -255,7 +245,6 @@ export default function App() {
     setS((x) => ({ ...x, p1: { ...x.p1, rate: Math.max(0, x.p1.rate + delta) } }));
   };
   const ok = !issue && e;
-  const d = ok ? (withGift && e.gift ? e.gift : e.base) : null;
   const box = ok ? toneBox[e.v.tone] : "border-border bg-card";
 
   return (
@@ -270,7 +259,7 @@ export default function App() {
             <span className={`text-left ${ok ? toneText[e.v.tone] : ""}`}>{ok ? e.v.title : "Angaben fehlen"}</span>
             {ok && (
               <span className="shrink-0 tabular-nums">
-                {e.gift ? `${pct(e.success)} / ${pct(e.gift.success)}` : pct(e.success)} von 100
+                {pct(e.success)} von 100
               </span>
             )}
           </span>
@@ -321,51 +310,6 @@ export default function App() {
                 <p className={`font-display text-[28px] font-extrabold leading-tight tracking-tight ${toneText[e.v.tone]}`}>{e.v.title}</p>
                 <p className="mt-1 text-base">{e.v.text}</p>
                 <div className="mt-3 border-t border-current/15">
-                  {e.gift ? (
-                    <table className="w-full text-base">
-                      <thead>
-                        <tr className="text-sm">
-                          <td />
-                          <th scope="col" className="w-[25%] whitespace-nowrap pt-2 text-right font-semibold">
-                            ohne Erbe
-                          </th>
-                          <th scope="col" className="w-[25%] whitespace-nowrap pt-2 text-right font-semibold">
-                            mit Erbe
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr>
-                          <th scope="row" className="text-left font-normal">
-                            <span className="flex min-h-12 items-center">
-                              Wie sicher?
-                              <InfoTip title="Wie sicher ist das?" text={<SafetyExplained />} />
-                            </span>
-                          </th>
-                          {[e.base, e.gift].map((x, i) => (
-                            <td key={i} className="py-1 text-right font-bold leading-snug tabular-nums">
-                              {pct(x.success)}
-                              <span className="block text-sm font-semibold">{level(x.success).word}</span>
-                            </td>
-                          ))}
-                        </tr>
-                        <tr className="border-t border-current/15">
-                          <th scope="row" className="text-left font-normal">
-                            <span className="flex min-h-12 items-center">
-                              Sparen beenden?
-                              <InfoTip title="Sparen beenden" text="Ab diesem Alter musst du nichts mehr zurücklegen, und die Planung bleibt trotzdem solide (mindestens 85 von 100). In der Spalte „mit Erbe“ verlässt du dich darauf, dass das Erbe wie eingetragen kommt." />
-                            </span>
-                          </th>
-                          {[e.base, e.gift].map((x, i) => (
-                            <td key={i} className="whitespace-nowrap text-right font-bold">
-                              {coastShort(x.coast)}
-                            </td>
-                          ))}
-                        </tr>
-                      </tbody>
-                    </table>
-                  ) : (
-                    <>
                   <div className="flex min-h-12 items-center justify-between gap-2">
                     <span className="flex items-center text-base">
                       Wie sicher?
@@ -382,7 +326,11 @@ export default function App() {
                     </span>
                     <span className="text-right text-base font-bold">{coastText(e.coast, e.inputs, e.success)}</span>
                   </div>
-                    </>
+                  {e.without !== null && (
+                    <div className="flex min-h-12 items-center justify-between gap-2 border-t border-current/15 text-base">
+                      <span>Zum Vergleich ohne Erbe</span>
+                      <span className="text-right font-bold">{pct(e.without)} von 100</span>
+                    </div>
                   )}
                   {e.ph.length > 1 && (
                     <div className="border-t border-current/15 pt-3 text-base">
@@ -407,7 +355,7 @@ export default function App() {
               <h2 className="text-lg font-extrabold">{e.l.tone === "good" ? "Was würde noch mehr bringen?" : "Was hilft am meisten?"}</h2>
               {e.levers.some((x) => pct(x.success) > pct(e.success)) ? (
               <>
-              <p className="text-sm text-muted-foreground">So viele von 100 Verläufen klappen dann{e.gift ? ", ohne Erbe" : ""}</p>
+              <p className="text-sm text-muted-foreground">So viele von 100 Verläufen klappen dann</p>
               <ul className="mt-1 divide-y divide-border">
                 {e.levers.map((x) => (
                   <li key={x.key} className="flex min-h-11 items-center justify-between gap-3 text-base">
@@ -432,7 +380,7 @@ export default function App() {
                     "Nur mit mehr Sparen wird die Planung nicht mehr solide."
                   ) : (
                     <>
-                      Solide wird es {e.gift ? "ohne Erbe " : ""}mit <strong>{eur(e.extra)} mehr</strong> im Monat.
+                      Solide wird es mit <strong>{eur(e.extra)} mehr</strong> im Monat.
                     </>
                   )}
                 </p>
@@ -555,31 +503,22 @@ export default function App() {
 
           {outdated() && <p className="rounded-2xl bg-mid-soft px-4 py-3 text-base">{outdated()}</p>}
 
-          {ok && d && (
+          {ok && (
             <>
               <h2 className="mt-3 text-lg font-extrabold">Genauer hinsehen</h2>
-              {e.gift && (
-                <div className="grid grid-cols-2 gap-2" role="group" aria-label="Details ohne oder mit Erbe">
-                  {[false, true].map((g) => (
-                    <button key={String(g)} type="button" aria-pressed={withGift === g} onClick={() => setWithGift(g)} className={`h-12 rounded-xl border text-base font-semibold ${withGift === g ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card"}`}>
-                      {g ? "Mit Erbe" : "Ohne Erbe"}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <Fold title="So sicher ist das" note={`${pct(d.success)} von 100`} noteTone={level(d.success).tone}>
-                <SafetyPanel inputs={d.inputs} setSdAcc={(v) => set({ mcSdAcc: v })} setSdWd={(v) => set({ mcSdWd: v })} />
+              <Fold title="So sicher ist das" note={`${pct(e.success)} von 100`} noteTone={level(e.success).tone}>
+                <SafetyPanel inputs={e.inputs} setSdAcc={(v) => set({ mcSdAcc: v })} setSdWd={(v) => set({ mcSdWd: v })} />
               </Fold>
-              <Fold title="Realistisch gerechnet" note={`${pct(d.success)} von 100`} noteTone={level(d.success).tone}>
-                <ScenarioDetails inputs={d.inputs} sc={REAL} />
+              <Fold title="Realistisch gerechnet" note={`${pct(e.success)} von 100`} noteTone={level(e.success).tone}>
+                <ScenarioDetails inputs={e.inputs} sc={REAL} />
               </Fold>
-              {d.others.map(({ sc, success }) => (
+              {e.others.map(({ sc, success }) => (
                 <Fold key={sc.key} title={sc.key === "vorsichtig" ? "Vorsichtig gerechnet" : "Zuversichtlich gerechnet"} note={`${pct(success)} von 100`} noteTone={level(success).tone}>
-                  <ScenarioDetails inputs={d.inputs} sc={sc} />
+                  <ScenarioDetails inputs={e.inputs} sc={sc} />
                 </Fold>
               ))}
               <Fold title="Vermögensverlauf">
-                <CapitalChart inputs={d.inputs} results={d.results} />
+                <CapitalChart inputs={e.inputs} results={e.results} />
               </Fold>
             </>
           )}
