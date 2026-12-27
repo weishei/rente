@@ -67,6 +67,31 @@ export function verdict(
   };
 }
 
+/** Reicht das Geld auch ohne weiteres Sparen? Überschrift und Erklärung dazu. */
+export function coastVerdict(c: Coast, inputs: Inputs): { title: string; text: string; tone: Tone } {
+  const we = inputs.partner;
+  const end = inputs.p1.age + inputs.years;
+  if (c.stopYear === 0)
+    return {
+      title: "Ab sofort",
+      text: `${we ? "Ihr müsst" : "Du musst"} nichts mehr zurücklegen. Der Plan bleibt trotzdem solide.`,
+      tone: "good",
+    };
+  if (c.stopYear !== null && c.stopYear < inputs.years)
+    return {
+      title: `Ab ${c.stopAge}`,
+      text: `Bis dahin ${we ? "spart ihr" : "sparst du"} weiter. Danach wächst das Geld allein, und der Plan bleibt solide.`,
+      tone: "good",
+    };
+  if (c.stopYear !== null)
+    return { title: `Erst mit ${end}`, text: `Solide ist der Plan nur, wenn ${we ? "ihr" : "du"} bis zum Ruhestand ${we ? "spart" : "sparst"}.`, tone: "mid" };
+  return {
+    title: "Noch nicht in Sicht",
+    text: `Auch wenn ${we ? "ihr" : "du"} bis ${end} weiter ${we ? "spart" : "sparst"}, ist der Plan noch nicht solide.`,
+    tone: "mid",
+  };
+}
+
 /** "So lange sparen": bis zu welchem Alter noch Beiträge nötig sind. */
 export function coastText(c: Coast, inputs: Inputs): string {
   if (c.stopYear === 0) return "Nicht mehr nötig";

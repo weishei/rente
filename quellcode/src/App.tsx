@@ -2,15 +2,16 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Moon, RotateCcw, Sun } from "lucide-react";
 import { SCENARIOS, computeAll, childPoints, fundEstimate, insuredToday, officialValues, outdated, type Inputs, type Person, type Settings } from "@/lib/pension";
 import { coastAge, extraRateForTarget, levers, simulate } from "@/lib/sim";
-import { coastText, hints, level, pct, phases, verdict } from "@/lib/verdict";
-import { DEFAULT_STATE, fundIssue, inheritEntries, load, loadDark, pauseIssue, openCount, partnerName, problem, save, saveDark, settingsOf, switchPartner, toInputs, type Extra, type State } from "@/lib/state";
+import { hints, level, pct, phases, verdict } from "@/lib/verdict";
+import { DEFAULT_STATE, fundIssue, inheritEntries, load, loadDark, pauseIssue, openCount, openMore, partnerName, problem, save, saveDark, settingsOf, switchPartner, toInputs, type Extra, type State } from "@/lib/state";
 import { eur, nf } from "@/lib/format";
 import { InfoProvider, InfoTip } from "@/components/Info";
 import { NumberField } from "@/components/NumberField";
-import { Card, Fold, FoldGroup, SafetyMeter, SliderField, StepperRow, TextField, Toggle, toneBar, toneText } from "@/components/ui";
+import { Card, CardFold, Fold, FoldGroup, SafetyMeter, SliderField, StepperRow, TextField, Toggle, toneBar, toneText } from "@/components/ui";
 import { ScenarioDetails } from "@/components/ScenarioDetails";
 import { SafetyExplained, SafetyPanel } from "@/components/SafetyPanel";
 import { CapitalChart } from "@/components/CapitalChart";
+import { CoastCard } from "@/components/CoastCard";
 
 const REAL = SCENARIOS[1]!;
 type Trial = { rate: number; retireAge: number; wish: number };
@@ -56,7 +57,7 @@ function FundFields({ x, p, st, set }: { x: Extra; p: Person; st: Settings; set:
       <Toggle
         label="Rente vom Versorgungswerk"
         hint="Nur für Berufe wie Anwältin, Arzt oder Architekt."
-        info="Wer dort einzahlt, sammelt mit dem Gehalt keine Entgeltpunkte bei der gesetzlichen Rente. Stattdessen zählt die Rente vom Versorgungswerk. Was jedes weitere Arbeitsjahr bringt, schätzt die App aus dem Gehalt, nach den Regeln des Versorgungswerks der Anwälte und Steuerberater in Bayern. Andere Versorgungswerke rechnen anders. Den genauen Wert kannst du unter „Weitere Angaben“ eintragen. Die App nimmt an, dass diese Rente mit den Preisen steigt. Garantiert ist das nicht."
+        info="Wer dort einzahlt, sammelt mit dem Gehalt keine Entgeltpunkte bei der gesetzlichen Rente. Stattdessen zählt die Rente vom Versorgungswerk. Was jedes weitere Arbeitsjahr bringt, schätzt die App aus dem Gehalt, nach den Regeln des Versorgungswerks der Anwälte und Steuerberater in Bayern. Andere Versorgungswerke rechnen anders. Den genauen Wert kannst du weiter unten unter „Mehr zu …“ eintragen. Die App nimmt an, dass diese Rente mit den Preisen steigt. Garantiert ist das nicht."
         checked={x.fundOn}
         onChange={(v) => set({ fundOn: v })}
       />
@@ -103,7 +104,7 @@ function PersonCore({ s, k, patch, done, setExtra }: { s: State; k: "p1" | "p2";
   );
 }
 
-/** Freiwillige Angaben einer Person unter "Weitere Angaben". */
+/** Freiwillige Angaben einer Person unter "Mehr zu ...". */
 function PersonMore({ s, k, patch, done, set }: { s: State; k: "p1" | "p2"; patch: (p: Partial<Person>) => void; done: (f: string) => void; set: (v: Partial<Extra>) => void }) {
   const p = s[k];
   const x = k === "p1" ? s.x1 : s.x2;
@@ -126,7 +127,6 @@ function PersonMore({ s, k, patch, done, set }: { s: State; k: "p1" | "p2"; patc
         <NumberField label="Versicherungsjahre bisher" suffix="Jahre" placeholder={`geschätzt ${nf(insuredToday({ ...p, insuredYears: null }))}`} value={p.insuredYears ?? null} onChange={(v) => patch({ insuredYears: Math.min(60, v) })} onClear={() => patch({ insuredYears: null })} info={info.insured} />
       )}
       <ExtraFields x={x} p={p} stopAge={p.age + years} set={set} points={childPoints(toInputs(s)[k], st)} />
-      {k === "p1" && <FundFields x={x} p={p} st={st} set={set} />}
       {x.fundOn && (
         <FundMore
           x={x}
@@ -144,33 +144,29 @@ function PersonMore({ s, k, patch, done, set }: { s: State; k: "p1" | "p2"; patc
   );
 }
 
-function PartnerCard({ s, set, patch, done, setExtra }: { s: State; set: (p: Partial<State>) => void; patch: (p: Partial<Person>) => void; done: (f: string) => void; setExtra: (v: Partial<Extra>) => void }) {
+function PartnerCard({ s, set, patch, done, setExtra, more }: { s: State; set: (p: Partial<State>) => void; patch: (p: Partial<Person>) => void; done: (f: string) => void; setExtra: (v: Partial<Extra>) => void; more: number }) {
   return (
     <Card>
       <Toggle
-        label="Mit Partnerin oder Partner"
+        strong
+        label="Partnerin oder Partner"
         info="Ihr rechnet mit einem gemeinsamen Topf und hört im selben Jahr auf zu arbeiten. Die Rente beginnt je Person im eigenen Alter."
         checked={s.partner}
         onChange={(on) => set(switchPartner(s, on))}
       />
       {s.partner && (
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <div className="grid gap-3 rounded-xl bg-secondary p-3 sm:col-span-2">
-            <p className="text-base font-semibold">Wie viel braucht ihr zusammen im Monat?</p>
-            <NumberField
-              required
-              label="Wunsch-Einkommen für beide"
-              suffix="€ / Monat"
-              placeholder={`bisher ${nf(s.wishSingle ?? s.wish)} für dich`}
-              value={s.wishPending ? null : s.wish}
-              onChange={(v) => set({ wish: v, wishPending: false, edited: [...new Set([...s.edited, "p1.wish"])] })}
-              onClear={() => set({ wishPending: true })}
-              info={info.wish}
-            />
+        <>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <TextField label="Name (freiwillig)" placeholder="Partner/in" value={s.name2} onChange={(v) => set({ name2: v })} />
+            <PersonCore s={s} k="p2" patch={patch} done={done} setExtra={setExtra} />
+            <InheritFields s={s} who={2} set={set} />
           </div>
-          <TextField label="Name (freiwillig)" placeholder="Partner/in" value={s.name2} onChange={(v) => set({ name2: v })} />
-          <PersonCore s={s} k="p2" patch={patch} done={done} setExtra={setExtra} />
-        </div>
+          <CardFold title={`Mehr zu ${partnerName(s)}`} force={openMore(s.x2) ? more : 0}>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <PersonMore s={s} k="p2" patch={patch} done={done} set={setExtra} />
+            </div>
+          </CardFold>
+        </>
       )}
     </Card>
   );
@@ -226,33 +222,28 @@ function ExtraFields({ x, p, stopAge, set, points }: { x: Extra; p: Person; stop
   );
 }
 
-function InheritCard({ s, set }: { s: State; set: (p: Partial<State>) => void }) {
+function InheritFields({ s, who, set }: { s: State; who: 1 | 2; set: (p: Partial<State>) => void }) {
+  const own = who === 1;
+  const on = own ? s.inheritOn : s.inherit2On;
+  const x = inheritEntries(s).find((q) => q.who === who);
+  const amount = own ? "inheritAmount" : "inherit2Amount";
+  const age = own ? "inheritAge" : "inherit2Age";
   return (
-    <Card>
+    <div className="grid gap-2 sm:col-span-2">
       <Toggle
-        label="Erbe einrechnen"
-        info="Ist der Schalter an, zählt das Erbe in allen Ergebnissen mit. Ist er aus, spielt es keine Rolle. Trag je Person nur den eigenen Anteil ein, nach Steuern und in heutiger Kaufkraft, und schätze lieber vorsichtig. Wer nichts erbt, lässt die Felder leer. Eine Immobilie zählt nur, wenn du sie verkaufen würdest. Der Rechner nimmt an, dass du das Geld komplett anlegst."
-        checked={s.inheritOn}
-        onChange={(v) => set({ inheritOn: v })}
+        label={own ? "Erbe einrechnen" : `Erbe von ${partnerName(s)} einrechnen`}
+        info="Ist der Schalter an, zählt das Erbe in allen Ergebnissen mit. Ist er aus, spielt es keine Rolle. Trag nur den eigenen Anteil ein, nach Steuern und in heutiger Kaufkraft, und schätze lieber vorsichtig. Eine Immobilie zählt nur, wenn sie verkauft würde. Der Rechner nimmt an, dass das Geld komplett angelegt wird."
+        checked={on}
+        onChange={(v) => set(own ? { inheritOn: v } : { inherit2On: v })}
       />
-      {s.inheritOn && (
-        <div className="mt-3 grid gap-3">
-          {inheritEntries(s).map((x) => {
-            const own = x.who === 1;
-            const amount = own ? "inheritAmount" : "inherit2Amount";
-            const age = own ? "inheritAge" : "inherit2Age";
-            return (
-              <div key={x.who} className="grid gap-3">
-                {s.partner && <h3 className="text-base font-bold">{own ? "Dein Erbe" : `Erbe von ${partnerName(s)}`}</h3>}
-                <NumberField required={x.missing} label={own ? "Betrag, dein Anteil" : "Betrag, eigener Anteil"} suffix="€" placeholder={s.partner && !x.missing ? "keins" : undefined} value={x.amount} onChange={(v) => set({ [amount]: v })} onClear={() => set({ [amount]: null })} />
-                <NumberField required={x.missing} label={own ? "Dein Alter dabei" : `Alter von ${partnerName(s)} dabei`} suffix="Jahre" value={x.age} onChange={(v) => set({ [age]: v })} onClear={() => set({ [age]: null })} />
-                {x.issue && <p className="text-sm font-semibold text-mid">{x.issue}</p>}
-              </div>
-            );
-          })}
+      {x && (
+        <div className="grid gap-3 rounded-xl bg-secondary p-3">
+          <NumberField required label={own ? "Betrag, dein Anteil" : "Betrag, eigener Anteil"} suffix="€" value={x.amount} onChange={(v) => set({ [amount]: v })} onClear={() => set({ [amount]: null })} />
+          <NumberField required label={own ? "Dein Alter dabei" : `Alter von ${partnerName(s)} dabei`} suffix="Jahre" value={x.age} onChange={(v) => set({ [age]: v })} onClear={() => set({ [age]: null })} />
+          {x.issue && <p className="text-sm font-semibold text-mid">{x.issue}</p>}
         </div>
       )}
-    </Card>
+    </div>
   );
 }
 
@@ -321,7 +312,7 @@ export default function App() {
   /** Springt zum nächsten offenen Feld, notfalls in den eingeklappten Bereich. */
   const nextOpen = () => {
     const go = () => {
-      const el = document.querySelector<HTMLInputElement>("input[data-open]");
+      const el = document.querySelector<HTMLInputElement>("input[data-first]") ?? document.querySelector<HTMLInputElement>("input[data-open]");
       if (!el) return false;
       el.focus({ preventScroll: true });
       el.scrollIntoView({ block: "center" });
@@ -426,13 +417,6 @@ export default function App() {
                   <p className="pb-3 text-base">
                     In <strong>{pct(e.success)} von 100</strong> Fällen reicht das Geld.
                   </p>
-                  <div className="flex min-h-12 items-center justify-between gap-2 border-t border-border">
-                    <span className="flex items-center text-base">
-                      So lange sparen
-                      <InfoTip title="So lange sparen" text="Bis zu diesem Alter musst du noch etwas zurücklegen. Danach kannst du damit aufhören, und die Planung bleibt trotzdem solide (mindestens 85 von 100). Das Geld arbeitet bis zum Ruhestand weiter. „Bis zum Ruhestand“ heißt: Früher aufhören geht mit deinen Zahlen nicht." />
-                    </span>
-                    <span className="text-right text-base font-bold">{coastText(e.coast, e.inputs)}</span>
-                  </div>
                   {e.without !== null && (
                     <div className="flex min-h-12 items-center justify-between gap-2 border-t border-border text-base">
                       <span>Zum Vergleich ohne Erbe</span>
@@ -527,16 +511,43 @@ export default function App() {
             </div>
           )}
 
+          {ok && !example && e.inputs.years > 0 && <CoastCard inputs={e.inputs} coast={e.coast} success={e.success} />}
+
           <Card id="eingaben">
-            <h2 className="text-lg font-extrabold">Meine Zahlen</h2>
+            <h2 className="text-lg font-extrabold">{s.partner ? "Du" : "Deine Zahlen"}</h2>
             {open > 0 && <p className="text-sm text-muted-foreground">Graue Zahlen antippen und ändern.</p>}
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <PersonCore s={s} k="p1" patch={person("p1")} done={done} setExtra={extra("x1")} />
+              <InheritFields s={s} who={1} set={set} />
+            </div>
+            <CardFold title="Mehr zu dir" force={openMore(s.x1) ? more : 0}>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <PersonMore s={s} k="p1" patch={person("p1")} done={done} set={extra("x1")} />
+              </div>
+            </CardFold>
+          </Card>
+
+          <PartnerCard s={s} set={(p) => { setBefore(null); set(p); }} patch={person("p2")} done={done} setExtra={extra("x2")} more={more} />
+
+          <Card>
+            <h2 className="text-lg font-extrabold">{s.partner ? "Euer Ruhestand" : "Dein Ruhestand"}</h2>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <NumberField
+                required={s.partner}
+                first={s.partner && s.wishPending}
+                label={s.partner ? "Wunsch-Einkommen für beide" : "Wunsch-Einkommen im Ruhestand"}
+                suffix="€ / Monat"
+                placeholder={s.partner ? `bisher ${nf(s.wishSingle ?? s.wish)} für dich` : undefined}
+                value={s.partner && s.wishPending ? null : s.wish}
+                onChange={(v) => { setBefore(null); set({ wish: v, wishPending: false, edited: s.partner ? [...new Set([...s.edited, "p1.wish"])] : s.edited }); }}
+                onClear={s.partner ? () => set({ wishPending: true }) : undefined}
+                onDone={() => { if (!s.wishPending) done("p1.wish"); }}
+                info={info.wish}
+                example={!(s.partner && s.wishPending) && !s.edited.includes("p1.wish")}
+              />
               <NumberField label="Ruhestand mit" suffix="Jahren" value={s.retireAge} onChange={(v) => { setBefore(null); set({ retireAge: v }); }} info={info.retire} onDone={() => done("p1.retire")} example={!s.edited.includes("p1.retire")} />
-              {/* Mit Partner/in steht das gemeinsame Wunsch-Einkommen in deren Karte. */}
-              {!s.partner && (
-                <NumberField label="Wunsch-Einkommen im Ruhestand" suffix="€ / Monat" value={s.wish} onChange={(v) => { setBefore(null); set({ wish: v }); }} info={info.wish} onDone={() => done("p1.wish")} example={!s.edited.includes("p1.wish")} />
-              )}
+              <NumberField label="Geld soll reichen bis" suffix="Jahre" value={s.endAge} onChange={(v) => set({ endAge: v })} info={`Bis zu diesem Alter soll das Geld reichen.${s.partner ? " Gemeint ist dein Alter." : ""} Plane lieber großzügig: Viele leben länger als der Durchschnitt.`} />
+              <NumberField label="Weitere Einkünfte im Ruhestand" suffix="€ / Monat" value={s.otherIncome} onChange={(v) => set({ otherIncome: v })} info="Regelmäßige Einnahmen neben der gesetzlichen Rente, zum Beispiel Betriebsrente oder Miete. In heutiger Kaufkraft und nach Steuern." />
             </div>
             {ok && hints(e.inputs, partnerName(s)).map((h) => (
               <p key={h} className="mt-3 rounded-xl bg-mid-soft px-3 py-2 text-sm">
@@ -545,25 +556,11 @@ export default function App() {
             ))}
           </Card>
 
-          <PartnerCard s={s} set={(p) => { setBefore(null); set(p); }} patch={person("p2")} done={done} setExtra={extra("x2")} />
-
-          <InheritCard s={s} set={set} />
-
+          <h2 className="mt-3 text-lg font-extrabold">Annahmen</h2>
+          <p className="-mt-2 text-sm text-muted-foreground">Üblich vorbelegt. Du musst hier nichts ändern.</p>
           <FoldGroup>
-          <Fold title="Weitere Angaben" force={more}>
-            <p className="mb-3 text-sm text-muted-foreground">Alles freiwillig. Ohne Änderung rechnet die App mit üblichen Annahmen.</p>
+          <Fold title="Kosten und Abzüge">
             <div className="grid gap-3 sm:grid-cols-2">
-              <NumberField label="Geld soll reichen bis" suffix="Jahre" value={s.endAge} onChange={(v) => set({ endAge: v })} info="Bis zu diesem Alter soll das Geld reichen. Plane lieber großzügig: Viele leben länger als der Durchschnitt." />
-              <NumberField label="Weitere Einkünfte im Ruhestand" suffix="€ / Monat" value={s.otherIncome} onChange={(v) => set({ otherIncome: v })} info="Regelmäßige Einnahmen neben der gesetzlichen Rente, zum Beispiel Betriebsrente oder Miete. In heutiger Kaufkraft und nach Steuern." />
-              {s.partner && <h3 className="mt-2 border-t border-border pt-4 text-base font-bold sm:col-span-2">Du</h3>}
-              <PersonMore s={s} k="p1" patch={person("p1")} done={done} set={extra("x1")} />
-              {s.partner && (
-                <>
-                  <h3 className="mt-2 border-t border-border pt-4 text-base font-bold sm:col-span-2">{partnerName(s)}</h3>
-                  <PersonMore s={s} k="p2" patch={person("p2")} done={done} set={extra("x2")} />
-                </>
-              )}
-              <h3 className="mt-2 border-t border-border pt-4 text-base font-bold sm:col-span-2">Kosten und Abzüge</h3>
               <SliderField label="Fondskosten pro Jahr" suffix="%" min={0} max={2} step={0.01} value={s.ter} onChange={(v) => set({ ter: v })} info="Laufende Kosten deiner Fonds (TER). Breite ETFs liegen oft um 0,2 %, aktive Fonds deutlich höher." />
               <SliderField label="Abzüge von der gesetzlichen Rente" suffix="%" dec={0} min={0} max={40} step={1} value={s.deductions} onChange={(v) => set({ deductions: v })} info="Kranken- und Pflegeversicherung sowie Steuern auf die Rente. 18 % sind eine grobe Annahme, im Einzelfall kann es deutlich abweichen." />
             </div>

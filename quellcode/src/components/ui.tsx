@@ -20,6 +20,15 @@ export function FoldGroup({ children }: { children: ReactNode }) {
   return <div className="divide-y divide-border rounded-2xl border border-border bg-card shadow-card">{children}</div>;
 }
 
+/** Klappbereich am unteren Rand einer Karte. */
+export function CardFold(props: { title: string; force?: number; children: ReactNode }) {
+  return (
+    <div className="-mx-4 -mb-4 mt-4 border-t border-border">
+      <Fold {...props} />
+    </div>
+  );
+}
+
 /** Aufklappbarer Bereich innerhalb einer FoldGroup. Inhalt wird erst beim Öffnen berechnet. */
 export function Fold({ title, note, noteTone, force = 0, children }: { title: string; note?: string; noteTone?: Tone; /** Jede Erhöhung klappt den Bereich auf. */ force?: number; children: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -171,11 +180,11 @@ export function TextField({ label, value, placeholder, onChange }: { label: stri
   );
 }
 
-export function Toggle({ label, hint, info, checked, onChange }: { label: string; /** Kurze Erklärung, immer sichtbar. */ hint?: string; info: string; checked: boolean; onChange: (v: boolean) => void }) {
+export function Toggle({ label, hint, info, checked, strong, onChange }: { label: string; /** Als Überschrift einer Karte. */ strong?: boolean; /** Kurze Erklärung, immer sichtbar. */ hint?: string; info: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
     <div className="flex min-h-12 items-center justify-between gap-2">
       <div>
-        <span className="flex items-center text-base">
+        <span className={`flex items-center ${strong ? "font-display text-lg font-extrabold" : "text-base"}`}>
           {label}
           <InfoTip title={label} text={info} />
         </span>
