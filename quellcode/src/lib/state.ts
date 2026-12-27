@@ -1,6 +1,18 @@
 // Was der Mensch eingibt (Alter statt "in x Jahren") und wie daraus die Rechengrößen werden.
 import { DEFAULT_INPUTS, officialValues, type Inputs, type Person, type Settings } from "./pension";
 
+/** Freiwillige Angaben je Person. null = noch nicht ausgefüllt. */
+export type Extra = {
+  pauseOn: boolean;
+  from: number | null;
+  to: number | null;
+  salary: number | null;
+  rate: number | null;
+  childrenOn: boolean;
+  children: number | null;
+};
+const EMPTY: Extra = { pauseOn: false, from: null, to: null, salary: null, rate: null, childrenOn: false, children: null };
+
 export type State = {
   p1: Person;
   p2: Person;
@@ -23,6 +35,12 @@ export type State = {
   overrides: Partial<Settings>;
   /** Felder, die schon angefasst wurden, z. B. "p1.age". Der Rest sind Beispielzahlen. */
   edited: string[];
+  inheritOn: boolean;
+  /** Eigener Anteil nach Steuern, heutige Kaufkraft. */
+  inheritAmount: number | null;
+  inheritAge: number | null;
+  x1: Extra;
+  x2: Extra;
 };
 
 const d = DEFAULT_INPUTS;
@@ -45,6 +63,11 @@ export const DEFAULT_STATE: State = {
   mcSdWd: d.mcSdWd,
   overrides: {},
   edited: [],
+  inheritOn: false,
+  inheritAmount: null,
+  inheritAge: null,
+  x1: EMPTY,
+  x2: EMPTY,
 };
 
 export function settingsOf(s: State): Settings {
@@ -62,16 +85,57 @@ export function settingsOf(s: State): Settings {
 
 const whole = (v: number, max: number) => Math.min(max, Math.max(0, Math.round(v || 0)));
 
+/** Warum das Erbe noch nicht mitzählt. null = zählt mit. */
+export function inheritIssue(s: State): string | null {
+  if (!s.inheritAmount || s.inheritAge === null) return "Zählt erst, wenn Betrag und Alter eingetragen sind.";
+  if (s.inheritAge < s.p1.age) return `Dein Alter dabei muss mindestens ${s.p1.age} sein.`;
+  if (s.inheritAge >= s.endAge) return `Dein Alter dabei muss unter ${s.endAge} liegen, bis dahin ist geplant.`;
+  return null;
+}
+
+/** Warum die Zeit mit weniger Einkommen noch nicht mitzählt. null = zählt mit. */
+export function pauseIssue(x: Extra, age: number, stopAge: number): string | null {
+  if (x.from === null || x.to === null || x.salary === null || x.rate === null)
+    return "Zählt erst, wenn alle vier Felder ausgefüllt sind. 0 ist erlaubt.";
+  if (x.to <= x.from) return "„Bis Alter“ muss größer sein als „Von Alter“.";
+  if (x.to <= age) return "Diese Zeit liegt in der Vergangenheit. Ihre Punkte stehen schon in der Renteninformation.";
+  if (x.from >= stopAge) return "Diese Zeit liegt nach dem Ruhestandsbeginn.";
+  return null;
+}
+
+function withExtra(p: Person, x: Extra, stopAge: number): Person {
+  return {
+    ...p,
+    pause:
+      x.pauseOn && !pauseIssue(x, p.age, stopAge)
+        ? { from: x.from!, to: x.to!, salary: x.salary!, rate: x.rate! }
+        : null,
+    children: x.childrenOn ? whole(x.children ?? 0, 12) : 0,
+  };
+}
+
 export function toInputs(s: State): Inputs {
   const age = whole(s.p1.age, 120);
   const years = whole(s.retireAge - age, 80);
-  const { retireAge: _r, endAge, wishSingle: _w, overrides: _o, edited: _e, ...rest } = s;
+  const age2 = whole(s.p2.age, 120);
   return {
-    ...rest,
-    p1: { ...s.p1, age },
-    p2: { ...s.p2, age: whole(s.p2.age, 120) },
+    partner: s.partner,
+    wish: s.wish,
+    otherIncome: s.otherIncome,
+    ter: s.ter,
+    deductions: s.deductions,
+    kest: s.kest,
+    teilfreistellung: s.teilfreistellung,
+    kirchensteuer: s.kirchensteuer,
+    taxMode: s.taxMode,
+    mcSdAcc: s.mcSdAcc,
+    mcSdWd: s.mcSdWd,
+    p1: withExtra({ ...s.p1, age }, s.x1, age + years),
+    p2: withExtra({ ...s.p2, age: age2 }, s.x2, age2 + years),
+    inherit:
+      s.inheritOn && !inheritIssue(s) ? { amount: s.inheritAmount!, year: s.inheritAge! - age } : null,
     years,
-    duration: whole(endAge - (age + years), 80),
+    duration: whole(s.endAge - (age + years), 80),
     settings: settingsOf(s),
   };
 }
@@ -126,7 +190,14 @@ export function load(): State {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const s = JSON.parse(raw);
-      return { ...DEFAULT_STATE, ...s, p1: { ...d.p1, ...s.p1 }, p2: { ...d.p2, ...s.p2 } };
+      return {
+        ...DEFAULT_STATE,
+        ...s,
+        p1: { ...d.p1, ...s.p1 },
+        p2: { ...d.p2, ...s.p2 },
+        x1: { ...EMPTY, ...s.x1 },
+        x2: { ...EMPTY, ...s.x2 },
+      };
     }
     const old = localStorage.getItem(OLD_KEY);
     if (old) return migrate(JSON.parse(old));

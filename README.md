@@ -2,6 +2,8 @@
 
 Beantwortet vier Fragen: Reicht mein Geld im Alter? Wie sicher ist das? Was hilft am meisten? Ab wann muss ich nicht mehr sparen?
 
+Freiwillig einrechenbar: Partnerin oder Partner, Erbe, Zeit mit weniger Einkommen, Punkte für Kindererziehung.
+
 - `index.html`: die fertige Seite, alles in einer Datei
 - `quellcode/`: Quellcode. Bauen mit `npm install && npm run build`, prüfen mit `npm test`
 - Alle Eingaben bleiben im Browser des Geräts. Es wird nichts übertragen.

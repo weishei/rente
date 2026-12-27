@@ -1,7 +1,7 @@
 // Monte-Carlo-Simulation: 2.000 feste Börsenverläufe.
 // Feste Zufallszahlen, damit gleiche Eingaben immer das gleiche Ergebnis liefern
 // und Vergleiche ("200 € mehr") nicht vom Zufall überdeckt werden.
-import { activePersons, pensions, taxRate, type Inputs, type Scenario } from "./pension";
+import { activePersons, pensions, rateInYear, taxRate, type Inputs, type Scenario } from "./pension";
 import { withCapital, withSalarySwitch } from "./coast";
 
 export const RUNS = 2000;
@@ -110,13 +110,14 @@ export function simulate(inputs: Inputs, sc: Scenario, opts: Opts = {}): { succe
   const pay = Array.from({ length: years }, (_, y) =>
     y >= stop
       ? 0
-      : persons.reduce(
-          (a, x, i) => a + (x.rate + (i === 0 ? (opts.extraRate ?? 0) : 0)) * Math.pow(1 + x.growth / 100, y),
-          0,
-        ),
+      : persons.reduce((a, x, i) => a + rateInYear(x, y, i === 0 ? (opts.extraRate ?? 0) : 0), 0),
   );
-  const paid = paid0 + pay.reduce((a, b) => a + b * 12, 0);
   const infl = 1 + sc.infl / 100;
+  // Erbe: vor dem Ruhestand nominal, danach in heutiger Kaufkraft wie der Rest der Entnahmephase.
+  const gift = inputs.inherit && inputs.inherit.amount > 0 ? inputs.inherit : null;
+  const giftAcc = gift && gift.year < years ? gift.amount * Math.pow(infl, gift.year) : 0;
+  const giftWd = gift && gift.year >= years ? gift.year - years : -1;
+  const paid = paid0 + pay.reduce((a, b) => a + b * 12, 0) + giftAcc;
   const deflator = Math.pow(infl, years);
   const free = inputs.teilfreistellung ? 0.7 : 1;
   const rate = taxRate(inputs.kirchensteuer);
@@ -133,6 +134,7 @@ export function simulate(inputs: Inputs, sc: Scenario, opts: Opts = {}): { succe
     if (grid) grid[0]![r] = start;
     for (let y = 0; y < years; y++) {
       const i = r * years + y;
+      if (giftAcc && y === gift!.year) cap += giftAcc;
       cap = cap * p.f[i]! + pay[y]! * p.a[i]!;
       if (grid) grid[y + 1]![r] = cap / Math.pow(infl, y + 1);
     }
@@ -145,6 +147,10 @@ export function simulate(inputs: Inputs, sc: Scenario, opts: Opts = {}): { succe
     for (let y = 0; y < duration; y++) {
       const i = r * duration + y;
       const need = needs[y]!;
+      if (y === giftWd) {
+        cap += gift!.amount;
+        if (taxB) paidLeft += gift!.amount;
+      }
       if (!taxB) {
         cap = cap * p.g[i]! - need * p.h[i]!;
         if (cap < 0) alive = false;

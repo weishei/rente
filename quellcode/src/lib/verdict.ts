@@ -38,6 +38,42 @@ export function verdict(r: Result, success: number, inputs: Inputs): { title: st
   };
 }
 
+/** Urteil mit Erbe. "Ohne Erbe" steht immer zuerst, grün wird es nur, wenn es auch ohne reicht. */
+export function verdictBoth(
+  without: { r: Result; success: number },
+  withIt: { r: Result; success: number },
+  inputs: Inputs,
+): { title: string; text: string; tone: Tone } {
+  const a = level(without.success).tone;
+  const b = level(withIt.success).tone;
+  const end = inputs.p1.age + inputs.years + inputs.duration;
+  if (without.r.needed <= 0) return verdict(without.r, without.success, inputs);
+  if (a === "good")
+    return { title: "Ja, es reicht, auch ohne Erbe", text: "Das Erbe wäre ein zusätzliches Polster.", tone: "good" };
+  const until = (r: Result) => (r.depletedAge === null ? end : Math.floor(r.moneyLastsAge));
+  const compare =
+    until(without.r) === until(withIt.r)
+      ? `Im Schnitt reicht das Geld nur bis ${until(without.r)}, mit oder ohne Erbe.`
+      : `Im Schnitt reicht das Geld ohne Erbe bis ${until(without.r)}, mit Erbe bis ${until(withIt.r)}.`;
+  const same = without.r.depletedAge === null && withIt.r.depletedAge === null;
+  if (b === "good")
+    return a === "mid"
+      ? { title: "Ohne Erbe knapp, mit Erbe solide", text: "Ohne Erbe machen schwache Börsenjahre es eng.", tone: "mid" }
+      : { title: "Reicht nur mit Erbe", text: same ? "Ohne Erbe reicht es nur, wenn die Börse gleichmäßig läuft." : compare, tone: "mid" };
+  if (a === "mid")
+    return { title: "Es wird knapp, auch mit Erbe", text: "Im Schnitt reicht es, aber schwache Börsenjahre machen es eng.", tone: "mid" };
+  if (b === "mid")
+    return { title: "Auch mit Erbe nur knapp", text: same ? "Ohne Erbe reicht es nur, wenn die Börse gleichmäßig läuft." : compare, tone: "bad" };
+  return { title: "Reicht auch mit Erbe nicht", text: same ? "Im Schnitt reicht es, aber zu viele Börsenverläufe gehen schief." : compare, tone: "bad" };
+}
+
+/** Kurzform für die Spalten "ohne Erbe" und "mit Erbe". */
+export function coastShort(c: Coast): string {
+  if (c.stopYear === null) return "noch nicht";
+  if (c.stopYear === 0) return "sofort";
+  return `ab ${c.stopAge}`;
+}
+
 export function coastText(c: Coast, inputs: Inputs, success: number): string {
   if (c.stopYear === null) return "Noch nicht möglich";
   if (c.stopYear === 0) return inputs.years === 0 ? "Schon im Ruhestand" : "Ab sofort möglich";

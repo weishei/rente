@@ -10,7 +10,16 @@ export type Person = {
   growth: number;
   /** Bruttojahresgehalt, sobald nicht mehr gespart wird. null = Gehalt bleibt gleich. */
   salaryAfter?: number | null;
+  /** Zeit mit weniger Einkommen, Alter dieser Person, "to" zählt nicht mehr mit. */
+  pause?: { from: number; to: number; salary: number; rate: number } | null;
+  /** Kinder, deren Erziehungszeit noch nicht in den Entgeltpunkten steckt. */
+  children?: number;
+  /** Künftige Punkte fest vorgeben (nur intern für "Sparen beenden"). */
+  futurePoints?: number;
 };
+
+/** Erbe nach Steuern in heutiger Kaufkraft, "year" = volle Jahre ab heute. */
+export type Inheritance = { amount: number; year: number };
 
 export type Settings = {
   rentenwert: number;
@@ -39,6 +48,7 @@ export type Inputs = {
   mcSdAcc: number;
   mcSdWd: number;
   settings: Settings;
+  inherit?: Inheritance | null;
 };
 
 export type Scenario = {
@@ -106,6 +116,13 @@ export const taxRate = (kirche: boolean) => (kirche ? 0.2782 : 0.26375);
 
 export const activePersons = (i: Inputs): Person[] => (i.partner ? [i.p1, i.p2] : [i.p1]);
 
+export const inPause = (p: Person, y: number) =>
+  !!p.pause && p.age + y >= p.pause.from && p.age + y < p.pause.to;
+
+/** Monatliche Sparrate im Jahr y. Mehr sparen (extra) wirkt nur außerhalb der Zeit mit weniger Einkommen. */
+export const rateInYear = (p: Person, y: number, extra = 0) =>
+  inPause(p, y) ? p.pause!.rate : (p.rate + extra) * Math.pow(1 + p.growth / 100, y);
+
 // --- 1) Ansparphase -------------------------------------------------------
 
 export type Accumulation = {
@@ -130,17 +147,26 @@ export function accumulate(
 
   let cap = persons.reduce((a, p) => a + p.capital, 0);
   let contrib = persons.reduce((a, p) => a + Math.max(0, p.capital - p.gain), 0);
-  let rates = persons.map((p, idx) => p.rate + (idx === 0 ? (opts.extraRate ?? 0) : 0));
+  const inherit = inputs.inherit;
+  let sum = 0;
   const path: { month: number; value: number }[] = [];
 
   for (let m = 0; m < months; m++) {
-    if (m > 0 && m % 12 === 0) rates = rates.map((r, i) => r * (1 + (persons[i]?.growth ?? 0) / 100));
     const yearIndex = Math.floor(m / 12);
+    if (m % 12 === 0) {
+      const stopped = opts.stopYear !== undefined && yearIndex >= opts.stopYear;
+      sum = stopped
+        ? 0
+        : persons.reduce((a, p, i) => a + rateInYear(p, yearIndex, i === 0 ? (opts.extraRate ?? 0) : 0), 0);
+      if (inherit && inherit.year === yearIndex) {
+        const nominal = inherit.amount * Math.pow(1 + sc.infl / 100, yearIndex);
+        cap += nominal;
+        contrib += nominal;
+      }
+    }
     const mr = opts.annualReturns
       ? Math.pow(1 + ((opts.annualReturns[yearIndex] ?? 0) - inputs.ter) / 100, 1 / 12) - 1
       : fixedMonthly;
-    const stopped = opts.stopYear !== undefined && m >= opts.stopYear * 12;
-    const sum = stopped ? 0 : rates.reduce((a, b) => a + b, 0);
     cap = cap * (1 + mr) + sum;
     contrib += sum;
     path.push({ month: m + 1, value: cap / Math.pow(1 + sc.infl / 100, (m + 1) / 12) });
@@ -189,11 +215,35 @@ export type Pension = {
 export const pointsPerYear = (salary: number, s: Settings) =>
   Math.min(salary, s.bbg) / s.durchschnittsentgelt;
 
+/** Gehalt im Jahr y; ab Jahr "switchYear" gilt das Gehalt nach dem Sparen, falls eingetragen. */
+const salaryInYear = (p: Person, y: number, switchYear: number) =>
+  inPause(p, y) ? p.pause!.salary : y >= switchYear && p.salaryAfter != null ? p.salaryAfter : p.salary;
+
+export function futurePoints(p: Person, years: number, s: Settings, switchYear = Infinity): number {
+  let sum = 0;
+  for (let y = 0; y < years; y++) sum += pointsPerYear(salaryInYear(p, y, switchYear), s);
+  return sum;
+}
+
+/**
+ * Punkte für Kindererziehung: 1 Punkt je Jahr, 3 Jahre je Kind, zusammen mit dem eigenen
+ * Verdienst höchstens bis zur Beitragsbemessungsgrenze (§ 70 Abs. 2 SGB VI).
+ * Gibt es eine Zeit mit weniger Einkommen, liegen die Erziehungsjahre zuerst darin.
+ */
+export function childPoints(p: Person, s: Settings): number {
+  const years = 3 * Math.max(0, p.children ?? 0);
+  if (!years) return 0;
+  const room = (salary: number) =>
+    Math.min(1, Math.max(0, s.bbg / s.durchschnittsentgelt - pointsPerYear(salary, s)));
+  const low = p.pause ? Math.min(years, Math.max(0, p.pause.to - p.pause.from)) : 0;
+  return low * room(p.pause?.salary ?? 0) + (years - low) * room(p.salary);
+}
+
 export function pensionFor(p: Person, inputs: Inputs, sc: Scenario): Pension {
   const s = inputs.settings;
   const rentenalter = p.age + inputs.years;
   const startAge = Math.max(rentenalter, s.fruehesterRentenbeginn);
-  const ep = p.ep + pointsPerYear(p.salary, s) * inputs.years;
+  const ep = p.ep + childPoints(p, s) + (p.futurePoints ?? futurePoints(p, inputs.years, s));
   const diffMonths = (startAge - s.regelaltersgrenze) * 12;
   let zf = 1;
   if (diffMonths < 0) zf = 1 - 0.003 * Math.min(Math.abs(diffMonths), 48);
@@ -245,6 +295,11 @@ export function withdraw(
       ? Math.pow((1 + (opts.annualReturns[Math.floor(m / 12)] ?? 0) / 100) / (1 + sc.infl / 100), 1 / 12) -
         1
       : fixedReal;
+    if (inputs.inherit && m === (inputs.inherit.year - inputs.years) * 12) {
+      // Aufgebraucht bleibt aufgebraucht, aber Schulden werden nicht verrechnet.
+      cap = Math.max(0, cap) + inputs.inherit.amount;
+      if (useB) contribLeft += inputs.inherit.amount;
+    }
     let income = inputs.otherIncome;
     list.forEach((x, idx) => {
       const ageNow = (persons[idx]?.age ?? 0) + inputs.years + m / 12;
@@ -284,13 +339,13 @@ export function setContributionShare(share: number) {
 // --- 6)/7) Bisektionen ----------------------------------------------------
 
 export function requiredCapital(inputs: Inputs, sc: Scenario): number {
-  if (withdraw(0, inputs, sc, { collectPath: false }).end >= 0) return 0;
+  if (withdraw(0, inputs, sc, { collectPath: false }).depletedMonth === null) return 0;
   let lo = 0;
   let hi = 100000;
-  for (let i = 0; i < 60 && withdraw(hi, inputs, sc, { collectPath: false }).end < 0; i++) hi *= 2;
+  for (let i = 0; i < 60 && withdraw(hi, inputs, sc, { collectPath: false }).depletedMonth !== null; i++) hi *= 2;
   for (let i = 0; i < 80; i++) {
     const mid = (lo + hi) / 2;
-    if (withdraw(mid, inputs, sc, { collectPath: false }).end < 0) lo = mid;
+    if (withdraw(mid, inputs, sc, { collectPath: false }).depletedMonth !== null) lo = mid;
     else hi = mid;
   }
   return (lo + hi) / 2;

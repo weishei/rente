@@ -1,18 +1,15 @@
 // Umstellungen für "Ab wann muss ich nicht mehr sparen?".
-import { pointsPerYear, type Inputs, type Person } from "./pension";
+import { futurePoints, type Inputs, type Person } from "./pension";
 
 /**
  * Entgeltpunkte, wenn das Gehalt nach `k` Jahren auf "ab dann" wechselt.
- * Die Summe wird als bereits gesammelt übergeben, damit pensionFor unverändert bleibt.
+ * Die Sparrate bleibt davon unberührt.
  */
 export function withSalarySwitch(inputs: Inputs, k: number): Inputs {
-  const s = inputs.settings;
-  const perYear = (salary: number) => pointsPerYear(salary, s);
-  const rest = Math.max(0, inputs.years - k);
   const change = (p: Person): Person =>
     p.salaryAfter == null
       ? p
-      : { ...p, ep: p.ep + perYear(p.salary) * k + perYear(p.salaryAfter) * rest, salary: 0 };
+      : { ...p, futurePoints: futurePoints(p, inputs.years, inputs.settings, k) };
   return { ...inputs, p1: change(inputs.p1), p2: change(inputs.p2) };
 }
 
