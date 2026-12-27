@@ -1,19 +1,15 @@
-import { useId, useState, type ReactNode } from "react";
+import { useId, useState, type CSSProperties, type ReactNode } from "react";
 import { ChevronDown, Minus, Plus } from "lucide-react";
 import { InfoTip } from "./Info";
 import { countSignificant, cursorAfterFormat, formatDeInput, nf, parseDe } from "@/lib/format";
 import type { Tone } from "@/lib/verdict";
 
 export const toneText: Record<Tone, string> = { bad: "text-bad", mid: "text-mid", good: "text-good" };
-export const toneBox: Record<Tone, string> = {
-  bad: "border-bad/35 bg-bad-soft",
-  mid: "border-mid/35 bg-mid-soft",
-  good: "border-good/35 bg-good-soft",
-};
+export const toneBar: Record<Tone, string> = { bad: "bg-bad", mid: "bg-mid", good: "bg-good" };
 
 export function Card({ children, className = "", id }: { children: ReactNode; className?: string; id?: string }) {
   return (
-    <section id={id} className={`scroll-mt-20 rounded-2xl border border-border bg-card p-4 ${className}`}>
+    <section id={id} className={`scroll-mt-20 rounded-2xl border border-border bg-card p-4 shadow-card ${className}`}>
       {children}
     </section>
   );
@@ -21,7 +17,7 @@ export function Card({ children, className = "", id }: { children: ReactNode; cl
 
 /** Zusammengehörige Klappbereiche in einer Karte mit Trennlinien. */
 export function FoldGroup({ children }: { children: ReactNode }) {
-  return <div className="divide-y divide-border rounded-2xl border border-border bg-card">{children}</div>;
+  return <div className="divide-y divide-border rounded-2xl border border-border bg-card shadow-card">{children}</div>;
 }
 
 /** Aufklappbarer Bereich innerhalb einer FoldGroup. Inhalt wird erst beim Öffnen berechnet. */
@@ -50,8 +46,6 @@ export function Fold({ title, note, noteTone, children }: { title: string; note?
   );
 }
 
-const markerColor: Record<Tone, string> = { bad: "bg-bad", mid: "bg-mid", good: "bg-good" };
-
 /** Skala 0 bis 100 mit den Zonen riskant, knapp, solide. Die Zahl selbst steht als Text darüber. */
 export function SafetyMeter({ value, tone }: { value: number; tone: Tone }) {
   const v = Math.min(100, Math.max(0, Math.round(value)));
@@ -66,7 +60,7 @@ export function SafetyMeter({ value, tone }: { value: number; tone: Tone }) {
         {/* Der Zeiger bleibt auch bei 0 und 100 ganz sichtbar. */}
         <div
           data-marker
-          className={`absolute -top-1 h-[18px] w-2 rounded-full ring-2 ring-card transition-[left] duration-200 ${markerColor[tone]}`}
+          className={`absolute -top-1 h-[18px] w-2 rounded-full ring-2 ring-card transition-[left] duration-200 ${toneBar[tone]}`}
           style={{ left: `calc(${v} * (100% - 8px) / 100)` }}
         />
       </div>
@@ -198,7 +192,8 @@ export function SliderField(props: { label: string; info: string; value: number;
         value={value}
         aria-label={label}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="h-11 w-full cursor-pointer accent-primary"
+        style={{ "--fill": `${((value - min) / (max - min)) * 100}%` } as CSSProperties}
+        className="range-input h-11 w-full cursor-pointer"
       />
     </div>
   );

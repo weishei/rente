@@ -13,6 +13,7 @@ type Props = {
   suffix?: string;
   placeholder?: string;
   dec?: number;
+  /** Platzhalterwert: wird grau gezeigt, bis das Feld angefasst wurde. */
   example?: boolean;
 };
 
@@ -27,7 +28,6 @@ export function NumberField({ label, value, onChange, onClear, onDone, info, suf
       <div className="mb-1 flex min-h-6 items-center text-sm font-medium text-muted-foreground">
         <label htmlFor={id}>{label}</label>
         {info && <InfoTip title={label} text={info} />}
-        {example && <span className="ml-auto text-[13px] font-normal">Beispiel</span>}
       </div>
       <div className="flex min-h-12 items-center gap-2 rounded-xl border border-border bg-background px-3 focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/30">
         <input
@@ -66,7 +66,7 @@ export function NumberField({ label, value, onChange, onClear, onDone, info, suf
             setRaw(null);
             onDone?.();
           }}
-          className="h-12 w-full min-w-0 bg-transparent text-right text-lg font-semibold tabular-nums text-foreground outline-none placeholder:text-base placeholder:font-normal placeholder:text-muted-foreground"
+          className={`h-12 w-full min-w-0 bg-transparent text-right text-lg tabular-nums outline-none ${example && raw === null ? "font-normal text-muted-foreground" : "font-semibold text-foreground"} placeholder:text-base placeholder:font-normal placeholder:text-muted-foreground`}
         />
         {suffix && <span className="shrink-0 text-sm text-muted-foreground">{suffix}</span>}
       </div>

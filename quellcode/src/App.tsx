@@ -7,7 +7,7 @@ import { CORE, CORE2, DEFAULT_STATE, inheritIssue, load, loadDark, pauseIssue, p
 import { eur, nf } from "@/lib/format";
 import { InfoProvider, InfoTip } from "@/components/Info";
 import { NumberField } from "@/components/NumberField";
-import { Card, Fold, FoldGroup, SafetyMeter, SliderField, StepperRow, Toggle, toneBox, toneText } from "@/components/ui";
+import { Card, Fold, FoldGroup, SafetyMeter, SliderField, StepperRow, Toggle, toneBar, toneText } from "@/components/ui";
 import { ScenarioDetails } from "@/components/ScenarioDetails";
 import { SafetyExplained, SafetyPanel } from "@/components/SafetyPanel";
 import { CapitalChart } from "@/components/CapitalChart";
@@ -210,7 +210,8 @@ export default function App() {
   const [before, setBefore] = useState<Trial | null>(null);
   const order = useRef<string[]>(["work", "save", "spend"]);
   const [showBar, setShowBar] = useState(false);
-  const top = useRef<HTMLElement>(null);
+  const top = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLButtonElement>(null);
 
   useEffect(() => save(s), [s]);
   useEffect(() => {
@@ -218,12 +219,30 @@ export default function App() {
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#071718" : "#fbf9f3");
     saveDark(dark);
   }, [dark]);
+  // Sobald die Überschrift des Urteils oben verschwindet, übernimmt die Leiste.
   useEffect(() => {
     if (!top.current) return;
-    const o = new IntersectionObserver(([e]) => setShowBar(!e!.isIntersecting && e!.boundingClientRect.top < 0));
+    const o = new IntersectionObserver(([x]) => setShowBar(!x!.isIntersecting && x!.boundingClientRect.top < 40), {
+      rootMargin: "-8px 0px 0px 0px",
+    });
     o.observe(top.current);
     return () => o.disconnect();
   }, []);
+  // Bei offener Tastatur verschiebt iOS den sichtbaren Ausschnitt. Die Leiste wandert mit.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const place = () => {
+      if (bar.current) bar.current.style.transform = `translateY(${Math.max(0, vv.offsetTop)}px)`;
+    };
+    place();
+    vv.addEventListener("scroll", place);
+    vv.addEventListener("resize", place);
+    return () => {
+      vv.removeEventListener("scroll", place);
+      vv.removeEventListener("resize", place);
+    };
+  }, [showBar]);
 
   const set = (p: Partial<State>) => setS((x) => ({ ...x, ...p }));
   const person = (k: "p1" | "p2") => (p: Partial<Person>) => {
@@ -243,7 +262,8 @@ export default function App() {
 
   const core = s.partner ? [...CORE, ...CORE2] : CORE;
   const open = core.filter((f) => !s.edited.includes(f)).length;
-  const example = open === core.length ? "Beispielzahlen" : open > 0 ? "Teils Beispielzahlen" : null;
+  /** Noch gar nichts eingetragen. */
+  const example = open === core.length;
 
   const now: Trial = { rate: s.p1.rate, retireAge: s.retireAge, wish: s.wish };
   const apply = (t: Trial) =>
@@ -259,23 +279,22 @@ export default function App() {
     order.current = [...keys, ...["work", "save", "spend"].filter((k) => !keys.includes(k))];
   }
   const ok = !issue && e;
-  const box = ok ? toneBox[e.v.tone] : "border-border bg-card";
 
   return (
     <InfoProvider>
       {showBar && (
         <button
+          ref={bar}
           type="button"
           onClick={() => window.scrollTo({ top: 0 })}
-          className={`fixed inset-x-0 top-0 z-40 border-b pt-[env(safe-area-inset-top)] ${box}`}
+          className="fixed inset-x-0 top-0 z-40 bg-card pt-[env(safe-area-inset-top)] shadow-bar"
         >
-          <span className="mx-auto flex min-h-12 max-w-2xl items-center justify-between gap-3 px-4 text-base font-semibold">
+          <span className="mx-auto flex min-h-12 max-w-2xl items-center justify-between gap-3 px-4 text-base font-bold">
             <span className={`text-left ${ok ? toneText[e.v.tone] : ""}`}>{ok ? e.v.title : "Angaben fehlen"}</span>
-            {ok && (
-              <span className="shrink-0 tabular-nums">
-                {pct(e.success)} von 100
-              </span>
-            )}
+            {ok && <span className="shrink-0 tabular-nums">{pct(e.success)} von 100</span>}
+          </span>
+          <span aria-hidden="true" className="block h-1 bg-secondary">
+            {ok && <span className={`block h-full transition-[width] duration-200 ${toneBar[e.v.tone]}`} style={{ width: `${pct(e.success)}%` }} />}
           </span>
         </button>
       )}
@@ -294,7 +313,7 @@ export default function App() {
 
         {askReset && (
           <div role="alertdialog" aria-label="Zurücksetzen" className="mb-3 rounded-2xl border border-border bg-card p-4">
-            <p className="mb-3 text-base">Alle Eingaben löschen und wieder Beispielzahlen zeigen?</p>
+            <p className="mb-3 text-base">Alle Eingaben löschen und neu beginnen?</p>
             <div className="grid grid-cols-2 gap-2">
               <button type="button" className="h-12 rounded-xl border border-border text-base font-semibold" onClick={() => setAskReset(false)}>
                 Abbrechen
@@ -315,15 +334,18 @@ export default function App() {
         )}
 
         <div className="grid gap-3">
-          <section ref={top} aria-live="polite" className={`rounded-2xl border p-4 ${box}`}>
-            {example && <p className="mb-1 text-sm font-semibold text-muted-foreground">{example}</p>}
-            {!ok ? (
-              <p className="text-lg font-semibold">{issue ?? "Rechnet …"}</p>
-            ) : (
+          <section aria-live="polite" className="rounded-2xl border border-border bg-card p-4 shadow-card">
+            <div ref={top}>
+              {!ok ? (
+                <p className="text-lg font-semibold">{issue ?? "Rechnet …"}</p>
+              ) : (
+                <p className={`font-display text-[30px] font-extrabold leading-tight tracking-tight ${toneText[e.v.tone]}`}>{e.v.title}</p>
+              )}
+            </div>
+            {ok && (
               <>
-                <p className={`font-display text-[28px] font-extrabold leading-tight tracking-tight ${toneText[e.v.tone]}`}>{e.v.title}</p>
-                <p className="mt-1 text-base">{e.v.text}</p>
-                <div className="mt-3 border-t border-current/15">
+                <p className="mt-1 text-pretty text-base">{e.v.text}</p>
+                <div className="mt-3 border-t border-border">
                   <div className="flex min-h-12 items-center justify-between gap-2">
                     <span className="flex items-center text-base">
                       Wie sicher?
@@ -334,7 +356,7 @@ export default function App() {
                     </span>
                   </div>
                   <SafetyMeter value={e.success} tone={e.l.tone} />
-                  <div className="flex min-h-12 items-center justify-between gap-2 border-t border-current/15">
+                  <div className="flex min-h-12 items-center justify-between gap-2 border-t border-border">
                     <span className="flex items-center text-base">
                       Sparen beenden
                       <InfoTip title="Sparen beenden" text="Ab diesem Alter musst du nichts mehr zurücklegen, und die Planung bleibt trotzdem solide (mindestens 85 von 100). Das Geld arbeitet bis zum Ruhestand weiter." />
@@ -342,13 +364,13 @@ export default function App() {
                     <span className="text-right text-base font-bold">{coastText(e.coast, e.inputs, e.success)}</span>
                   </div>
                   {e.without !== null && (
-                    <div className="flex min-h-12 items-center justify-between gap-2 border-t border-current/15 text-base">
+                    <div className="flex min-h-12 items-center justify-between gap-2 border-t border-border text-base">
                       <span>Zum Vergleich ohne Erbe</span>
                       <span className="text-right font-bold">{pct(e.without)} von 100</span>
                     </div>
                   )}
                   {e.ph.length > 1 && (
-                    <div className="border-t border-current/15 pt-3 text-base">
+                    <div className="border-t border-border pt-3 text-base">
                       <p>Aus dem Ersparten nötig</p>
                       {e.ph.map((p) => (
                         <p key={p.from} className="flex justify-between">
@@ -416,18 +438,22 @@ export default function App() {
           </Card>
 
           {example && (
-            <button
-              type="button"
-              onClick={() => document.getElementById("eingaben")?.scrollIntoView()}
-              className="h-13 rounded-xl bg-primary text-base font-bold text-primary-foreground"
-            >
-              Meine Zahlen eintragen
-            </button>
+            <div className="grid gap-1.5">
+              <button
+                type="button"
+                onClick={() => document.getElementById("eingaben")?.scrollIntoView()}
+                className="h-13 rounded-xl bg-primary text-base font-bold text-primary-foreground"
+              >
+                Meine Zahlen eintragen
+              </button>
+              <p className="text-center text-sm text-muted-foreground">Bis dahin rechnet die App mit einem Beispiel.</p>
+            </div>
           )}
 
           <Card id="eingaben">
-            <h2 className="mb-3 text-lg font-extrabold">{s.partner ? "Person 1" : "Meine Zahlen"}</h2>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <h2 className="text-lg font-extrabold">{s.partner ? "Person 1" : "Meine Zahlen"}</h2>
+            {open > 0 && <p className="text-sm text-muted-foreground">Graue Zahlen sind Platzhalter.</p>}
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <PersonCore s={s} k="p1" patch={person("p1")} done={done} />
               <NumberField label="Ruhestand mit" suffix="Jahren" value={s.retireAge} onChange={(v) => { setBefore(null); set({ retireAge: v }); }} info={info.retire} onDone={() => done("p1.retire")} example={!s.edited.includes("p1.retire")} />
               <NumberField label={s.partner ? "Wunsch-Einkommen für beide" : "Wunsch-Einkommen im Ruhestand"} suffix="€ / Monat" value={s.wish} onChange={(v) => { setBefore(null); set({ wish: v }); }} info={info.wish} onDone={() => done("p1.wish")} example={!s.edited.includes("p1.wish")} />

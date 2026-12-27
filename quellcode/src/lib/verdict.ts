@@ -17,6 +17,7 @@ export function level(success: number): { word: string; tone: Tone } {
 /**
  * Das Urteil. Ist ein Erbe eingerechnet, zählt es voll mit; "withoutGift" ist dann die
  * Sicherheit ohne Erbe und bestimmt nur, ob "auch ohne Erbe" dabeisteht.
+ * Die Überschrift sagt immer, bis zu welchem Alter das Geld reicht.
  */
 export function verdict(
   r: Result,
@@ -26,35 +27,42 @@ export function verdict(
 ): { title: string; text: string; tone: Tone } {
   const { tone } = level(success);
   const gift = withoutGift !== null;
-  const mine = inputs.partner ? "Euer Geld" : "Dein Geld";
   const end = inputs.p1.age + inputs.years + inputs.duration;
+  const reaches = gift ? "Reicht mit Erbe" : "Reicht";
   if (yearlyNeeds(inputs, r.scenario).every((x) => x <= 0))
     return {
-      title: "Ja, es reicht",
+      title: `Reicht bis ${end}`,
       text: "Rente und weitere Einkünfte decken das Wunsch-Einkommen von Anfang an.",
       tone: "good",
     };
-  if (tone === "good")
+  if (tone === "good") {
+    const alone = gift && level(withoutGift).tone === "good";
     return {
-      title: !gift ? "Ja, es reicht" : level(withoutGift).tone === "good" ? "Ja, es reicht, auch ohne Erbe" : "Ja, es reicht mit Erbe",
-      text: `${mine} hält auch bei vielen schwachen Börsenjahren bis ${end}.`,
+      title: alone ? `Reicht bis ${end}, auch ohne Erbe` : `${reaches} bis ${end}`,
+      text: "Auch in vielen schwachen Börsenjahren.",
       tone,
     };
+  }
   if (tone === "mid")
     return {
-      title: gift ? "Auch mit Erbe knapp" : "Es wird knapp",
-      text: `Im Schnitt reicht es bis ${end}. In schwachen Börsenjahren wird es eng.`,
+      title: `${reaches} meistens bis ${end}`,
+      text: "In schwachen Börsenjahren wird es eng.",
       tone,
     };
   if (r.coverage >= 100 - 1e-9)
     return {
-      title: gift ? "Auch mit Erbe nur im Schnitt" : "Reicht nur im Schnitt",
-      text: `Läuft die Börse gleichmäßig, reicht es bis ${end}. Schwankt sie, oft nicht.`,
+      title: `${reaches} im Schnitt bis ${end}`,
+      text: "Mit schwachen Börsenjahren ist das Geld aber oft früher weg.",
       tone,
     };
+  const until = Math.floor(r.moneyLastsAge);
+  const missing = end - until;
   return {
-    title: gift ? "Reicht auch mit Erbe nicht" : "Reicht noch nicht",
-    text: `Im Schnitt ist ${inputs.partner ? "euer" : "dein"} Geld mit ${Math.floor(r.moneyLastsAge)} aufgebraucht. Geplant ist bis ${end}.`,
+    title: missing > 0 ? `${reaches} bis ${until}` : `${reaches} fast bis ${end}`,
+    text:
+      missing > 0
+        ? `Ziel ist ${end}. Im Schnitt ${missing === 1 ? "fehlt 1 Jahr" : `fehlen ${missing} Jahre`}.`
+        : "Im Schnitt fehlt nur noch ganz wenig.",
     tone,
   };
 }
