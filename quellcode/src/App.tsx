@@ -326,10 +326,10 @@ export default function App() {
                       <thead>
                         <tr className="text-sm">
                           <td />
-                          <th scope="col" className="w-[27%] pt-2 text-right font-semibold">
+                          <th scope="col" className="w-[25%] whitespace-nowrap pt-2 text-right font-semibold">
                             ohne Erbe
                           </th>
-                          <th scope="col" className="w-[27%] pt-2 text-right font-semibold">
+                          <th scope="col" className="w-[25%] whitespace-nowrap pt-2 text-right font-semibold">
                             mit Erbe
                           </th>
                         </tr>
@@ -352,7 +352,7 @@ export default function App() {
                         <tr className="border-t border-current/15">
                           <th scope="row" className="text-left font-normal">
                             <span className="flex min-h-12 items-center">
-                              Sparen beenden
+                              Sparen beenden?
                               <InfoTip title="Sparen beenden" text="Ab diesem Alter musst du nichts mehr zurücklegen, und die Planung bleibt trotzdem solide (mindestens 85 von 100). In der Spalte „mit Erbe“ verlässt du dich darauf, dass das Erbe wie eingetragen kommt." />
                             </span>
                           </th>

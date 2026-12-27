@@ -69,7 +69,7 @@ export function verdictBoth(
 
 /** Kurzform für die Spalten "ohne Erbe" und "mit Erbe". */
 export function coastShort(c: Coast): string {
-  if (c.stopYear === null) return "noch nicht";
+  if (c.stopYear === null) return "nein";
   if (c.stopYear === 0) return "sofort";
   return `ab ${c.stopAge}`;
 }
