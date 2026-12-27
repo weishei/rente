@@ -1,0 +1,361 @@
+// Rechenkern für den Altersvorsorge-Rechner. Reine Funktionen, keine Seiteneffekte.
+
+export type Person = {
+  age: number;
+  salary: number;
+  ep: number;
+  capital: number;
+  gain: number;
+  rate: number;
+  growth: number;
+  /** Bruttojahresgehalt, sobald nicht mehr gespart wird. null = Gehalt bleibt gleich. */
+  salaryAfter?: number | null;
+};
+
+export type Settings = {
+  rentenwert: number;
+  durchschnittsentgelt: number;
+  /** Beitragsbemessungsgrenze Rente pro Jahr. */
+  bbg: number;
+  regelaltersgrenze: number;
+  fruehesterRentenbeginn: number;
+  sparerpauschbetrag: number;
+};
+
+export type Inputs = {
+  p1: Person;
+  p2: Person;
+  partner: boolean;
+  years: number;
+  duration: number;
+  wish: number;
+  otherIncome: number;
+  ter: number;
+  deductions: number;
+  kest: boolean;
+  teilfreistellung: boolean;
+  kirchensteuer: boolean;
+  taxMode: "A" | "B";
+  mcSdAcc: number;
+  mcSdWd: number;
+  settings: Settings;
+};
+
+export type Scenario = {
+  key: "vorsichtig" | "realistisch" | "zuversichtlich";
+  name: string;
+  ret: number;
+  infl: number;
+  wRet: number;
+  abschlag: number;
+};
+
+export const SCENARIOS: Scenario[] = [
+  { key: "vorsichtig", name: "Vorsichtig", ret: 4, infl: 3, wRet: 2, abschlag: 20 },
+  { key: "realistisch", name: "Realistisch", ret: 6, infl: 2, wRet: 3, abschlag: 10 },
+  { key: "zuversichtlich", name: "Zuversichtlich", ret: 8, infl: 2, wRet: 4, abschlag: 0 },
+];
+
+// Amtliche Werte je Kalenderjahr. Quellen: BMAS/DRV, geprüft am 27.12.2026.
+// Durchschnittsentgelte sind vorläufige Werte. Der Rentenwert ändert sich zum 1. Juli.
+export function officialValues(today = new Date()) {
+  const y2027 = today.getTime() >= new Date(2027, 0, 1).getTime();
+  return y2027
+    ? { year: 2027, durchschnittsentgelt: 53452, bbg: 106200, rentenwert: 42.52 }
+    : { year: 2026, durchschnittsentgelt: 51944, bbg: 101400, rentenwert: 42.52 };
+}
+
+/** Sind die hinterlegten amtlichen Werte überholt? */
+export function outdated(today = new Date()): string | null {
+  if (today.getTime() >= new Date(2028, 0, 1).getTime())
+    return "Die amtlichen Werte im Rechner stammen aus 2027. Bitte unter „Amtliche Werte“ aktualisieren.";
+  if (today.getTime() >= new Date(2027, 6, 1).getTime())
+    return "Der Rentenwert ändert sich zum 1. Juli 2027. Bitte unter „Amtliche Werte“ aktualisieren.";
+  return null;
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  rentenwert: officialValues().rentenwert,
+  durchschnittsentgelt: officialValues().durchschnittsentgelt,
+  bbg: officialValues().bbg,
+  regelaltersgrenze: 67,
+  fruehesterRentenbeginn: 63,
+  sparerpauschbetrag: 1000,
+};
+
+export const DEFAULT_INPUTS: Inputs = {
+  p1: { age: 35, salary: 65000, ep: 12, capital: 20000, gain: 0, rate: 400, growth: 1 },
+  p2: { age: 33, salary: 45000, ep: 9, capital: 10000, gain: 0, rate: 200, growth: 1 },
+  partner: false,
+  years: 32,
+  duration: 25,
+  wish: 3000,
+  otherIncome: 0,
+  ter: 0.2,
+  deductions: 18,
+  kest: true,
+  teilfreistellung: true,
+  kirchensteuer: false,
+  taxMode: "A",
+  mcSdAcc: 15,
+  mcSdWd: 6,
+  settings: DEFAULT_SETTINGS,
+};
+
+export const taxRate = (kirche: boolean) => (kirche ? 0.2782 : 0.26375);
+
+export const activePersons = (i: Inputs): Person[] => (i.partner ? [i.p1, i.p2] : [i.p1]);
+
+// --- 1) Ansparphase -------------------------------------------------------
+
+export type Accumulation = {
+  capital: number; // nominal, vor Steuer
+  contributions: number;
+  taxPaid: number;
+  netCapital: number; // nominal, nach Steuer (Variante A)
+  real: number; // heutige Kaufkraft
+  realContributions: number;
+  realGain: number;
+  path: { month: number; value: number }[]; // real
+};
+
+export function accumulate(
+  inputs: Inputs,
+  sc: Scenario,
+  opts: { extraRate?: number; annualReturns?: number[]; stopYear?: number } = {},
+): Accumulation {
+  const persons = activePersons(inputs);
+  const months = Math.max(0, Math.round(inputs.years * 12));
+  const fixedMonthly = Math.pow(1 + (sc.ret - inputs.ter) / 100, 1 / 12) - 1;
+
+  let cap = persons.reduce((a, p) => a + p.capital, 0);
+  let contrib = persons.reduce((a, p) => a + Math.max(0, p.capital - p.gain), 0);
+  let rates = persons.map((p, idx) => p.rate + (idx === 0 ? (opts.extraRate ?? 0) : 0));
+  const path: { month: number; value: number }[] = [];
+
+  for (let m = 0; m < months; m++) {
+    if (m > 0 && m % 12 === 0) rates = rates.map((r, i) => r * (1 + (persons[i]?.growth ?? 0) / 100));
+    const yearIndex = Math.floor(m / 12);
+    const mr = opts.annualReturns
+      ? Math.pow(1 + ((opts.annualReturns[yearIndex] ?? 0) - inputs.ter) / 100, 1 / 12) - 1
+      : fixedMonthly;
+    const stopped = opts.stopYear !== undefined && m >= opts.stopYear * 12;
+    const sum = stopped ? 0 : rates.reduce((a, b) => a + b, 0);
+    cap = cap * (1 + mr) + sum;
+    contrib += sum;
+    path.push({ month: m + 1, value: cap / Math.pow(1 + sc.infl / 100, (m + 1) / 12) });
+  }
+
+  // 2) Steuer am Ende der Ansparphase (Variante A)
+  let taxPaid = 0;
+  if (inputs.kest && inputs.taxMode === "A") {
+    const gain = cap - contrib;
+    const allowance =
+      inputs.settings.sparerpauschbetrag * Math.max(1, inputs.years) * persons.length;
+    // Erst die Teilfreistellung (§ 20 InvStG), dann der Pauschbetrag (§ 20 Abs. 9 EStG).
+    const base = Math.max(0, gain * (inputs.teilfreistellung ? 0.7 : 1) - allowance);
+    taxPaid = base * taxRate(inputs.kirchensteuer);
+  }
+  const netCapital = cap - taxPaid;
+  const deflator = Math.pow(1 + sc.infl / 100, inputs.years);
+  const real = netCapital / deflator;
+  const realContributions = Math.min(real, contrib / deflator);
+
+  if (path.length) path[path.length - 1] = { month: months, value: real };
+
+  return {
+    capital: cap,
+    contributions: contrib,
+    taxPaid,
+    netCapital,
+    real,
+    realContributions,
+    realGain: Math.max(0, real - realContributions),
+    path,
+  };
+}
+
+// --- 4) Gesetzliche Rente -------------------------------------------------
+
+export type Pension = {
+  startAge: number;
+  entgeltpunkte: number;
+  zugangsfaktor: number;
+  brutto: number;
+  netto: number;
+};
+
+/** Entgeltpunkte pro Jahr, gedeckelt durch die Beitragsbemessungsgrenze. */
+export const pointsPerYear = (salary: number, s: Settings) =>
+  Math.min(salary, s.bbg) / s.durchschnittsentgelt;
+
+export function pensionFor(p: Person, inputs: Inputs, sc: Scenario): Pension {
+  const s = inputs.settings;
+  const rentenalter = p.age + inputs.years;
+  const startAge = Math.max(rentenalter, s.fruehesterRentenbeginn);
+  const ep = p.ep + pointsPerYear(p.salary, s) * inputs.years;
+  const diffMonths = (startAge - s.regelaltersgrenze) * 12;
+  let zf = 1;
+  if (diffMonths < 0) zf = 1 - 0.003 * Math.min(Math.abs(diffMonths), 48);
+  else if (diffMonths > 0) zf = 1 + 0.005 * diffMonths;
+  const brutto = ep * zf * s.rentenwert * (1 - sc.abschlag / 100);
+  const netto = brutto * (1 - inputs.deductions / 100);
+  return { startAge, entgeltpunkte: ep, zugangsfaktor: zf, brutto, netto };
+}
+
+export function pensions(inputs: Inputs, sc: Scenario) {
+  return activePersons(inputs).map((p) => ({ person: p, ...pensionFor(p, inputs, sc) }));
+}
+
+// --- 5) Entnahmephase -----------------------------------------------------
+
+export type Withdrawal = {
+  end: number;
+  depletedMonth: number | null;
+  depletedAge: number | null;
+  path: { month: number; value: number }[];
+};
+
+export function withdraw(
+  start: number,
+  inputs: Inputs,
+  sc: Scenario,
+  opts: { annualReturns?: number[]; collectPath?: boolean } = {},
+): Withdrawal {
+  const months = Math.max(0, Math.round(inputs.duration * 12));
+  const fixedReal = Math.pow((1 + sc.wRet / 100) / (1 + sc.infl / 100), 1 / 12) - 1;
+  const list = pensions(inputs, sc);
+  const persons = activePersons(inputs);
+  const startAges = list.map((x) => x.startAge);
+  const path: { month: number; value: number }[] = [];
+
+  let cap = start;
+  let depletedMonth: number | null = null;
+
+  // Variante B: anteilige Besteuerung der Entnahmen
+  const useB = inputs.kest && inputs.taxMode === "B";
+  let contribLeft = 0;
+  if (useB) contribLeft = Math.max(0, start * contributionShareCache);
+  let allowanceLeft = inputs.settings.sparerpauschbetrag * persons.length;
+
+  for (let m = 0; m < months; m++) {
+    if (useB && m > 0 && m % 12 === 0)
+      allowanceLeft = inputs.settings.sparerpauschbetrag * persons.length;
+    const mr = opts.annualReturns
+      ? Math.pow((1 + (opts.annualReturns[Math.floor(m / 12)] ?? 0) / 100) / (1 + sc.infl / 100), 1 / 12) -
+        1
+      : fixedReal;
+    let income = inputs.otherIncome;
+    list.forEach((x, idx) => {
+      const ageNow = (persons[idx]?.age ?? 0) + inputs.years + m / 12;
+      if (ageNow >= (startAges[idx] ?? 0) - 1e-9) income += x.netto;
+    });
+    const need = Math.max(0, inputs.wish - income);
+    cap = cap * (1 + mr) - need;
+
+    if (useB && need > 0 && cap > 0) {
+      const total = cap + need;
+      const gainShare = total > 0 ? Math.max(0, (total - contribLeft) / total) : 0;
+      let taxable = need * gainShare * (inputs.teilfreistellung ? 0.7 : 1);
+      const used = Math.min(allowanceLeft, taxable);
+      allowanceLeft -= used;
+      taxable -= used;
+      const tax = taxable * taxRate(inputs.kirchensteuer);
+      cap -= tax;
+      contribLeft = Math.max(0, contribLeft - need * (1 - gainShare));
+    }
+
+    if (cap < 0 && depletedMonth === null) depletedMonth = m + 1;
+    if (opts.collectPath !== false) path.push({ month: m + 1, value: Math.max(cap, 0) });
+  }
+
+  const depletedAge =
+    depletedMonth === null ? null : inputs.p1.age + inputs.years + depletedMonth / 12;
+
+  return { end: cap, depletedMonth, depletedAge, path };
+}
+
+// Anteil der Einzahlungen am Startkapital der Entnahmephase (für Variante B).
+let contributionShareCache = 0;
+export function setContributionShare(share: number) {
+  contributionShareCache = Math.min(1, Math.max(0, share));
+}
+
+// --- 6)/7) Bisektionen ----------------------------------------------------
+
+export function requiredCapital(inputs: Inputs, sc: Scenario): number {
+  if (withdraw(0, inputs, sc, { collectPath: false }).end >= 0) return 0;
+  let lo = 0;
+  let hi = 100000;
+  for (let i = 0; i < 60 && withdraw(hi, inputs, sc, { collectPath: false }).end < 0; i++) hi *= 2;
+  for (let i = 0; i < 80; i++) {
+    const mid = (lo + hi) / 2;
+    if (withdraw(mid, inputs, sc, { collectPath: false }).end < 0) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+export const MAX_EXTRA_RATE = 20000;
+
+export function requiredExtraRate(inputs: Inputs, sc: Scenario, needed: number): number | null {
+  if (accumulate(inputs, sc).real >= needed) return 0;
+  if (inputs.years <= 0) return null;
+  if (accumulate(inputs, sc, { extraRate: MAX_EXTRA_RATE }).real < needed) return null;
+  let lo = 0;
+  let hi = MAX_EXTRA_RATE;
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2;
+    if (accumulate(inputs, sc, { extraRate: mid }).real < needed) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+// --- Gesamtergebnis je Szenario ------------------------------------------
+
+export type Result = {
+  scenario: Scenario;
+  acc: Accumulation;
+  pensionNet: number;
+  gap: number;
+  needed: number;
+  coverage: number;
+  extraRate: number | null;
+  surplus: number;
+  wd: Withdrawal;
+  depletedAge: number | null;
+  moneyLastsAge: number;
+  pensionList: ReturnType<typeof pensions>;
+};
+
+export function computeScenario(inputs: Inputs, sc: Scenario): Result {
+  const acc = accumulate(inputs, sc);
+  setContributionShare(acc.real > 0 ? Math.min(1, acc.realContributions / acc.real) : 0);
+  const list = pensions(inputs, sc);
+  const pensionNet = list.reduce((a, x) => a + x.netto, 0);
+  const gap = Math.max(0, inputs.wish - inputs.otherIncome - pensionNet);
+  const needed = requiredCapital(inputs, sc);
+  const coverage = needed <= 0 ? 100 : (acc.real / needed) * 100;
+  const wd = withdraw(acc.real, inputs, sc);
+  const extraRate = coverage >= 100 ? 0 : requiredExtraRate(inputs, sc, needed);
+  return {
+    scenario: sc,
+    acc,
+    pensionNet,
+    gap,
+    needed,
+    coverage,
+    extraRate,
+    surplus: acc.real - needed,
+    wd,
+    depletedAge: wd.depletedAge,
+    moneyLastsAge:
+      wd.depletedAge ?? inputs.p1.age + inputs.years + Math.round(inputs.duration * 12) / 12,
+    pensionList: list,
+  };
+}
+
+export function computeAll(inputs: Inputs): Result[] {
+  return SCENARIOS.map((sc) => computeScenario(inputs, sc));
+}
