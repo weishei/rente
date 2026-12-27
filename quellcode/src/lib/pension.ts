@@ -11,12 +11,13 @@ export type Person = {
   /** Bruttojahresgehalt, sobald nicht mehr gespart wird. null = Gehalt bleibt gleich. */
   salaryAfter?: number | null;
   /** Zeit mit weniger Einkommen, Alter dieser Person, "to" zählt nicht mehr mit. */
-  pause?: { from: number; to: number; salary: number; rate: number; fundGain?: number } | null;
+  pause?: { from: number; to: number; salary: number; rate: number; fundSalary?: number } | null;
   /**
    * Versorgungswerk statt gesetzlicher Rente. Beträge brutto im Monat, heutige Kaufkraft:
-   * bisher erreicht, Zuwachs je weiterem Arbeitsjahr, Beginn (Alter), eigener Abzug in Prozent.
+   * bisher erreicht, Zuwachs je weiterem Arbeitsjahr (null = aus dem Gehalt geschätzt),
+   * Beginn (Alter), eigener Abzug in Prozent, Bruttojahresgehalt.
    */
-  fund?: { earned: number; perYear: number; start: number; deduction: number } | null;
+  fund?: { earned: number; perYear: number | null; start: number; deduction: number; salary: number } | null;
   /** Kinder, deren Erziehungszeit noch nicht in den Entgeltpunkten steckt. */
   children?: number;
   /** Versicherungsjahre bis heute. null/fehlt = geschätzt ab dem 17. Geburtstag. */
@@ -282,11 +283,44 @@ export function pensionFor(p: Person, inputs: Inputs, sc: Scenario): Pension {
   return { startAge, entgeltpunkte: ep, zugangsfaktor: zf, brutto, netto };
 }
 
+// So viel Prozent eines Beitrags werden zu jährlicher Rente, je nach Alter bei der Einzahlung.
+// Quelle: Satzung der Bayerischen Rechtsanwalts- und Steuerberaterversorgung, § 32, Tabelle 1,
+// Jahrgänge ab 1969, Rentenbemessungsfaktor 1,0000 (Stand 1.1.2026).
+const FUND_PERCENT: Record<number, number> = {
+  20: 13.5, 25: 12.0, 27: 11.5, 28: 11.2, 29: 11.0,
+  30: 10.7, 31: 10.4, 32: 10.2, 33: 10.0, 34: 9.7, 35: 9.5, 36: 9.3, 37: 9.1, 38: 8.8, 39: 8.6,
+  40: 8.4, 41: 8.2, 42: 8.1, 43: 7.9, 44: 7.7, 45: 7.5, 46: 7.3, 47: 7.2, 48: 7.0, 49: 6.8,
+  50: 6.7, 51: 6.5, 52: 6.4, 53: 6.3, 54: 6.1, 55: 6.0, 56: 5.9, 57: 5.7, 58: 5.6, 59: 5.5,
+  60: 5.4, 61: 5.3, 62: 5.3, 63: 5.2, 64: 5.1, 65: 5.0, 66: 4.9, 67: 4.8,
+};
+/** Beitragssatz wie in der gesetzlichen Rente, Arbeitgeberanteil inklusive. */
+const FUND_RATE = 0.186;
+export function fundPercent(age: number): number {
+  const a = Math.min(67, Math.max(20, Math.floor(age)));
+  // Unter 27 fehlen einzelne Alter: dann gilt der nächsthöhere bekannte, also vorsichtigere Wert.
+  for (let k = a; k <= 67; k++) if (FUND_PERCENT[k] !== undefined) return FUND_PERCENT[k]!;
+  return FUND_PERCENT[67]!;
+}
+
+/** Zuwachs der Monatsrente aus einem Jahr Beitrag, geschätzt aus dem Gehalt. */
+export const fundEstimate = (salary: number, age: number, s: Settings) =>
+  (Math.min(Math.max(0, salary), s.bbg) * FUND_RATE * fundPercent(age)) / 100 / 12;
+
+/** Zuwachs der Monatsrente im Jahr y ab heute. Bei weniger Gehalt sinkt er im gleichen Verhältnis. */
+export function fundGainInYear(p: Person, y: number, s: Settings): number {
+  const f = p.fund!;
+  const salary = inPause(p, y) ? (p.pause!.fundSalary ?? 0) : f.salary;
+  if (f.perYear === null) return fundEstimate(salary, p.age + y, s);
+  if (!inPause(p, y)) return f.perYear;
+  const usual = Math.min(f.salary, s.bbg);
+  return usual > 0 ? (f.perYear * Math.min(salary, s.bbg)) / usual : 0;
+}
+
 /** Rente aus dem Versorgungswerk. Der Abschlag des Szenarios gilt auch hier. */
 export function fundPension(p: Person, inputs: Inputs, sc: Scenario): Pension {
   const f = p.fund!;
   let brutto = f.earned;
-  for (let y = 0; y < inputs.years; y++) brutto += inPause(p, y) ? (p.pause!.fundGain ?? 0) : f.perYear;
+  for (let y = 0; y < inputs.years; y++) brutto += fundGainInYear(p, y, inputs.settings);
   brutto *= 1 - sc.abschlag / 100;
   return {
     startAge: Math.max(f.start, p.age + inputs.years),

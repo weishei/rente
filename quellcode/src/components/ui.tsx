@@ -171,13 +171,16 @@ export function TextField({ label, value, placeholder, onChange }: { label: stri
   );
 }
 
-export function Toggle({ label, info, checked, onChange }: { label: string; info: string; checked: boolean; onChange: (v: boolean) => void }) {
+export function Toggle({ label, hint, info, checked, onChange }: { label: string; /** Kurze Erklärung, immer sichtbar. */ hint?: string; info: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
     <div className="flex min-h-12 items-center justify-between gap-2">
-      <span className="flex items-center text-base">
-        {label}
-        <InfoTip title={label} text={info} />
-      </span>
+      <div>
+        <span className="flex items-center text-base">
+          {label}
+          <InfoTip title={label} text={info} />
+        </span>
+        {hint && <p className="text-sm text-muted-foreground">{hint}</p>}
+      </div>
       <button
         type="button"
         role="switch"
