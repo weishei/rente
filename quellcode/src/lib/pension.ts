@@ -14,6 +14,8 @@ export type Person = {
   pause?: { from: number; to: number; salary: number; rate: number } | null;
   /** Kinder, deren Erziehungszeit noch nicht in den Entgeltpunkten steckt. */
   children?: number;
+  /** Versicherungsjahre bis heute. null/fehlt = geschätzt ab dem 17. Geburtstag. */
+  insuredYears?: number | null;
   /** Künftige Punkte fest vorgeben (nur intern für "Sparen beenden"). */
   futurePoints?: number;
 };
@@ -239,10 +241,27 @@ export function childPoints(p: Person, s: Settings): number {
   return low * room(p.pause?.salary ?? 0) + (years - low) * room(p.salary);
 }
 
+/** Für die Rente vor der Regelaltersgrenze nötig (§ 36, § 50 Abs. 4 SGB VI). */
+export const MIN_INSURED = 35;
+export const insuredToday = (p: Person) => p.insuredYears ?? Math.max(0, p.age - 17);
+
+/**
+ * Versicherungsjahre bis zum Ruhestand. Jahre ganz ohne Gehalt zählen nur mit,
+ * wenn Kindererziehung angegeben ist.
+ */
+export function insuredAtRetirement(p: Person, years: number): number {
+  let sum = insuredToday(p);
+  for (let y = 0; y < years; y++)
+    if (!(inPause(p, y) && p.pause!.salary <= 0 && !p.children)) sum++;
+  return sum;
+}
+
 export function pensionFor(p: Person, inputs: Inputs, sc: Scenario): Pension {
   const s = inputs.settings;
   const rentenalter = p.age + inputs.years;
-  const startAge = Math.max(rentenalter, s.fruehesterRentenbeginn);
+  const earliest =
+    insuredAtRetirement(p, inputs.years) >= MIN_INSURED ? s.fruehesterRentenbeginn : s.regelaltersgrenze;
+  const startAge = Math.max(rentenalter, earliest);
   const ep = p.ep + childPoints(p, s) + (p.futurePoints ?? futurePoints(p, inputs.years, s));
   const diffMonths = (startAge - s.regelaltersgrenze) * 12;
   let zf = 1;

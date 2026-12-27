@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Moon, Plus, RotateCcw, Sun } from "lucide-react";
-import { SCENARIOS, computeAll, childPoints, officialValues, outdated, type Inputs, type Person, type Settings } from "@/lib/pension";
+import { SCENARIOS, computeAll, childPoints, insuredToday, officialValues, outdated, type Inputs, type Person, type Settings } from "@/lib/pension";
 import { coastAge, extraRateForTarget, levers, simulate } from "@/lib/sim";
 import { coastText, hints, level, pct, phases, verdict } from "@/lib/verdict";
 import { CORE, CORE2, DEFAULT_STATE, inheritIssue, load, loadDark, pauseIssue, problem, save, saveDark, settingsOf, toInputs, type Extra, type State } from "@/lib/state";
@@ -43,6 +43,7 @@ const info = {
   retire: "In diesem Alter hörst du auf zu arbeiten. Mit Partnerin oder Partner hören beide im selben Jahr auf.",
   wish: "So viel Geld soll im Ruhestand jeden Monat da sein, nach Steuern und in heutiger Kaufkraft. Mit Partnerin oder Partner: für beide zusammen.",
   gain: "Der Teil deines Kapitals, der Kursgewinn ist. Er wird später versteuert. Steht in deinem Depot.",
+  insured: "Ab 35 Versicherungsjahren kannst du die Rente schon ab 63 bekommen, mit Abschlag. Es zählen nicht nur Beitragsjahre, sondern auch Schule und Studium ab 17 (bis zu 8 Jahre) und Kindererziehung. Leer heißt: Der Rechner zählt jedes Jahr ab deinem 17. Geburtstag. Hattest du Lücken, trag die Zahl aus deinem Versicherungsverlauf ein, den es kostenlos bei der Deutschen Rentenversicherung gibt. Jahre bis zum Ruhestand zählt der Rechner selbst dazu. Jahre ganz ohne Gehalt zählen nur mit, wenn du Kindererziehung angegeben hast.",
   growth: "Um wie viel Prozent du deine Sparrate jedes Jahr erhöhst.",
   salaryAfter: "Nur wichtig für „Sparen beenden“: das Bruttojahresgehalt ab dem Zeitpunkt, ab dem nichts mehr gespart wird, zum Beispiel bei Teilzeit. Leer heißt: Das Gehalt bleibt gleich.",
 };
@@ -66,6 +67,7 @@ function PersonMore({ p, patch }: { p: Person; patch: (p: Partial<Person>) => vo
     <>
       <NumberField label="Kursgewinn im Kapital" suffix="€" value={p.gain} onChange={(v) => patch({ gain: v })} info={info.gain} />
       <NumberField label="Sparrate steigt pro Jahr um" suffix="%" dec={1} value={p.growth} onChange={(v) => patch({ growth: v })} info={info.growth} />
+      <NumberField label="Versicherungsjahre bisher" suffix="Jahre" placeholder={`geschätzt ${nf(insuredToday({ ...p, insuredYears: null }))}`} value={p.insuredYears ?? null} onChange={(v) => patch({ insuredYears: Math.min(60, v) })} onClear={() => patch({ insuredYears: null })} info={info.insured} />
       <NumberField label="Gehalt nach dem Sparen" suffix="€" placeholder="bleibt gleich" value={p.salaryAfter ?? null} onChange={(v) => patch({ salaryAfter: v })} onClear={() => patch({ salaryAfter: null })} info={info.salaryAfter} />
     </>
   );
@@ -491,7 +493,7 @@ export default function App() {
               <NumberField label="Durchschnittsentgelt" suffix="€" value={st.durchschnittsentgelt} onChange={setting("durchschnittsentgelt")} info="Wer genau so viel verdient, sammelt einen Entgeltpunkt im Jahr. Vorläufig: 51.944 € für 2026, 53.452 € für 2027." />
               <NumberField label="Beitragsbemessungsgrenze" suffix="€" value={st.bbg} onChange={setting("bbg")} info="Gehalt darüber bringt keine weiteren Entgeltpunkte. 101.400 € für 2026, 106.200 € für 2027." />
               <NumberField label="Rente ohne Abschlag ab" suffix="Jahren" value={st.regelaltersgrenze} onChange={setting("regelaltersgrenze")} info="67 für alle ab Jahrgang 1964. Früher kostet 0,3 % je Monat, später bringt 0,5 % je Monat." />
-              <NumberField label="Frühester Rentenbeginn" suffix="Jahre" value={st.fruehesterRentenbeginn} onChange={setting("fruehesterRentenbeginn")} info="Heute 63, mit 35 Versicherungsjahren. Die Bundesregierung plant 64 ab 2032. Stand Dezember 2026 ist das noch kein Gesetz." />
+              <NumberField label="Frühester Rentenbeginn" suffix="Jahre" value={st.fruehesterRentenbeginn} onChange={setting("fruehesterRentenbeginn")} info="Heute 63, aber nur mit 35 Versicherungsjahren. Mit weniger beginnt die Rente im Rechner automatisch ohne Abschlag zur Regelaltersgrenze. Die Bundesregierung plant 64 ab 2032. Stand Dezember 2026 ist das noch kein Gesetz." />
               <NumberField label="Sparerpauschbetrag" suffix="€ / Jahr" value={st.sparerpauschbetrag} onChange={setting("sparerpauschbetrag")} info="Steuerfreier Betrag für Kapitalerträge pro Person und Jahr." />
             </div>
             {Object.keys(s.overrides).length > 0 && (

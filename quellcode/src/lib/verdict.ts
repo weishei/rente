@@ -1,7 +1,7 @@
 // Übersetzt Rechenergebnisse in Sprache. Eine Stelle für Urteil, Karten und Leiste.
-import { activePersons, type Inputs, type Result, type Scenario } from "./pension";
+import { MIN_INSURED, SCENARIOS, activePersons, insuredAtRetirement, pensionFor, type Inputs, type Result, type Scenario } from "./pension";
 import { TARGET, yearlyNeeds, type Coast } from "./sim";
-import { eur } from "./format";
+import { eur, nf } from "./format";
 
 export type Tone = "bad" | "mid" | "good";
 export const pct = (success: number) => Math.round(success);
@@ -84,10 +84,21 @@ export function hints(inputs: Inputs): string[] {
   const s = inputs.settings;
   const out: string[] = [];
   const persons = activePersons(inputs);
-  if (persons.some((p) => p.age + inputs.years < s.regelaltersgrenze))
-    out.push(
-      `Rente vor ${s.regelaltersgrenze} gibt es frühestens ab ${s.fruehesterRentenbeginn} und nur mit 35 Versicherungsjahren. Der Rechner nimmt an, dass sie erfüllt sind.`,
-    );
+  persons.forEach((p, i) => {
+    if (p.age + inputs.years >= s.regelaltersgrenze) return;
+    const n = Math.floor(insuredAtRetirement(p, inputs.years));
+    const about = p.insuredYears == null ? "geschätzt " : "";
+    const who = i === 0 ? "Du kommst" : "Person 2 kommt";
+    const start = pensionFor(p, inputs, SCENARIOS[1]!);
+    if (n < MIN_INSURED)
+      out.push(
+        `${who} auf ${about}${n} Versicherungsjahre. Für eine frühere Rente braucht es ${MIN_INSURED}. Deshalb beginnt sie hier erst mit ${start.startAge}, dafür ohne Abschlag.`,
+      );
+    else
+      out.push(
+        `${who} auf ${about}${n} Versicherungsjahre. Die Rente beginnt hier mit ${start.startAge}${start.zugangsfaktor < 1 ? ` und ${nf((1 - start.zugangsfaktor) * 100, 1)} % Abschlag` : ""}.`,
+      );
+  });
   if (persons.some((p) => p.salary > s.bbg))
     out.push(`Gehalt über ${eur(s.bbg)} bringt keine zusätzlichen Entgeltpunkte.`);
   return out;
