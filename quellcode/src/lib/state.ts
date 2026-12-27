@@ -1,334 +1,351 @@
-// Was der Mensch eingibt (Alter statt "in x Jahren") und wie daraus die Rechengrößen werden.
-import { DEFAULT_INPUTS, officialValues, type Inputs, type Person, type Settings } from "./pension";
+// Was der Mensch eingibt, und wie daraus die Rechengrößen werden.
+import { market } from "./market";
+import { official, type Official } from "./official";
+import { fundEstimate, pointsPerYear, splitRate, totalRate, type Inputs, type Kind, type Person } from "./pension";
 
-/** Freiwillige Angaben je Person. null = noch nicht ausgefüllt. */
-export type Extra = {
-  pauseOn: boolean;
-  from: number | null;
-  to: number | null;
-  salary: number | null;
-  rate: number | null;
-  childrenOn: boolean;
-  children: number | null;
-  fundOn: boolean;
-  fundEarned: number | null;
-  /** Zuwachs je Arbeitsjahr. null = aus dem Gehalt geschätzt. */
-  fundPerYear: number | null;
+export type PersonState = {
+  age: number;
+  salary: number;
+  kind: Kind;
+  /** Entgeltpunkte bisher. null = geschätzt. */
+  points: number | null;
+  /** Versicherungsjahre. null = geschätzt. */
+  insured: number | null;
+  /** Versorgungswerk: Monatsrente laut letzter Mitteilung. null = geschätzt. */
+  earned: number | null;
+  /** Versorgungswerk: Zuwachs je Arbeitsjahr. null = aus dem Gehalt geschätzt. */
+  perYear: number | null;
   fundStart: number;
-  fundDeduction: number;
+  fundCut: number;
+  /** Entgeltpunkte aus der Zeit vor dem Versorgungswerk. */
+  oldPoints: number;
+  capital: number;
+  rate: number;
+  growth: number;
+  pauseOn: boolean;
+  from: number;
+  to: number;
+  pauseSalary: number;
+  pauseRate: number;
+  kidsOn: boolean;
+  kids: number;
+  giftOn: boolean;
+  gift: number;
+  giftAge: number;
 };
-const EMPTY: Extra = { pauseOn: false, from: null, to: null, salary: null, rate: null, childrenOn: false, children: null, fundOn: false, fundEarned: null, fundPerYear: null, fundStart: 67, fundDeduction: 27 };
 
 export type State = {
-  p1: Person;
-  p2: Person;
   partner: boolean;
-  /** Freiwilliger Name der zweiten Person, nur zur Anzeige. */
-  name2: string;
+  /** Name der zweiten Person, nur zur Anzeige. */
+  name: string;
+  p1: PersonState;
+  p2: PersonState;
   retireAge: number;
   endAge: number;
+  /** Bedarf im Monat. Der jeweils andere Wert (allein / zu zweit) bleibt gemerkt. */
   wish: number;
-  /** Bedarf vor dem Einschalten der Partnerin / des Partners. */
-  wishSingle: number | null;
-  /** Gemeinsamer Bedarf, falls die zweite Person gerade ausgeschaltet ist. */
-  wishCouple: number | null;
-  /** Zweite Person ist an, aber der gemeinsame Bedarf fehlt noch. */
-  wishPending: boolean;
-  otherIncome: number;
+  wishOther: number | null;
+  other: number;
+  changeOn: boolean;
+  changeAge: number;
+  /** Bedarf danach in Prozent von heute. */
+  changeTo: number;
+  healthOn: boolean;
+  /** Beitrag je Person im Monat. null = geschätzt. */
+  health: number | null;
+  mood: number;
+  /** Aktienanteil in Prozent bis zum Ruhestand und im Ruhestand. */
+  stocks: number;
+  stocksLater: number;
   ter: number;
-  deductions: number;
-  kest: boolean;
-  teilfreistellung: boolean;
-  kirchensteuer: boolean;
-  taxMode: "A" | "B";
-  mcSdAcc: number;
-  mcSdWd: number;
-  /** Nur von Hand geänderte Werte. Alles andere folgt automatisch den amtlichen Werten. */
-  overrides: Partial<Settings>;
-  /** Felder, die schon angefasst wurden, z. B. "p1.age". Der Rest sind Beispielzahlen. */
-  edited: string[];
-  inheritOn: boolean;
-  /** Eigener Anteil nach Steuern, heutige Kaufkraft. */
-  inheritAmount: number | null;
-  inheritAge: number | null;
-  /** Dasselbe für die zweite Person, Alter = ihr eigenes. */
-  inherit2On: boolean;
-  inherit2Amount: number | null;
-  inherit2Age: number | null;
-  x1: Extra;
-  x2: Extra;
+  cut: number;
+  church: boolean;
+  /** Nur von Hand geänderte amtliche Werte. */
+  overrides: Partial<Pick<Official, "rentenwert" | "durchschnittsentgelt" | "bbg">>;
+  /** Angaben, die der Mensch selbst gemacht oder bestätigt hat. */
+  known: string[];
+  /** Der geführte Start ist erledigt oder übersprungen. */
+  ready: boolean;
+  /** Eingaben stammen aus der Vorgängerversion, der Hinweis dazu steht noch aus. */
+  news: boolean;
 };
 
-const d = DEFAULT_INPUTS;
+const person = (age: number, salary: number, capital: number, rate: number): PersonState => ({
+  age,
+  salary,
+  kind: "drv",
+  points: null,
+  insured: null,
+  earned: null,
+  perYear: null,
+  fundStart: 67,
+  fundCut: 27,
+  oldPoints: 0,
+  capital,
+  rate,
+  growth: 1,
+  pauseOn: false,
+  from: age + 1,
+  to: age + 3,
+  pauseSalary: Math.round(salary / 2000) * 1000,
+  pauseRate: Math.round(rate / 100) * 50,
+  kidsOn: false,
+  kids: 1,
+  giftOn: false,
+  gift: 100000,
+  giftAge: Math.max(age + 1, 60),
+});
+
 export const DEFAULT_STATE: State = {
-  p1: d.p1,
-  p2: d.p2,
   partner: false,
-  name2: "",
-  retireAge: d.p1.age + d.years,
-  endAge: d.p1.age + d.years + d.duration,
-  wish: d.wish,
-  wishSingle: null,
-  wishCouple: null,
-  wishPending: false,
-  otherIncome: d.otherIncome,
-  ter: d.ter,
-  deductions: d.deductions,
-  kest: d.kest,
-  teilfreistellung: d.teilfreistellung,
-  kirchensteuer: d.kirchensteuer,
-  taxMode: d.taxMode,
-  mcSdAcc: d.mcSdAcc,
-  mcSdWd: d.mcSdWd,
+  name: "",
+  p1: person(35, 65000, 20000, 400),
+  p2: person(33, 45000, 10000, 200),
+  retireAge: 67,
+  endAge: 92,
+  wish: 3000,
+  wishOther: null,
+  other: 0,
+  changeOn: false,
+  changeAge: 75,
+  changeTo: 80,
+  healthOn: true,
+  health: null,
+  mood: 0,
+  stocks: 80,
+  stocksLater: 40,
+  ter: 0.2,
+  cut: 18,
+  church: false,
   overrides: {},
-  edited: [],
-  inheritOn: false,
-  inheritAmount: null,
-  inheritAge: null,
-  inherit2On: false,
-  inherit2Amount: null,
-  inherit2Age: null,
-  x1: EMPTY,
-  x2: EMPTY,
+  known: [],
+  ready: false,
+  news: false,
 };
 
-export function settingsOf(s: State): Settings {
-  const o = officialValues();
+export const officialOf = (s: State): Official => ({ ...official(), ...s.overrides });
+export const partnerName = (s: State) => s.name.trim() || "Partner/in";
+
+// --- Schätzungen, solange jemand seine Unterlagen nicht zur Hand hat -------------
+
+/** Entgeltpunkte aus Alter und Gehalt. Früher war das Gehalt meist niedriger, deshalb nur 75 %. */
+export function guessPoints(p: PersonState, o: Official): number {
+  const start = p.salary > 1.3 * o.durchschnittsentgelt ? 25 : 20;
+  return Math.round(Math.max(0, p.age - start) * 0.75 * pointsPerYear(p.salary, o) * 10) / 10;
+}
+
+/** Bisher erreichte Rente im Versorgungswerk, wenn mit 28 begonnen wurde. */
+export function guessEarned(p: PersonState, o: Official): number {
+  let sum = 0;
+  for (let a = 28; a < p.age; a++) sum += fundEstimate(p.salary * 0.85, a, o);
+  return Math.round(sum / 10) * 10;
+}
+
+/** Angaben, die das Ergebnis spürbar bewegen, aber noch geschätzt oder Beispiel sind. */
+export type Open = { key: string; label: string; tab: Tab };
+export type Tab = "p1" | "p2" | "plan" | "assume";
+export function openItems(s: State): Open[] {
+  const out: Open[] = [];
+  const add = (key: string, label: string, tab: Tab) => {
+    if (!s.known.includes(key)) out.push({ key, label, tab });
+  };
+  for (const k of s.partner ? (["p1", "p2"] as const) : (["p1"] as const)) {
+    const p = s[k];
+    add(`${k}.age`, "Alter", k);
+    add(`${k}.salary`, "Gehalt", k);
+    if (p.kind === "drv" && p.points === null) out.push({ key: `${k}.points`, label: "Entgeltpunkte", tab: k });
+    if (p.kind === "fund" && p.earned === null) out.push({ key: `${k}.earned`, label: "Rente laut Mitteilung", tab: k });
+    add(`${k}.capital`, "Erspartes", k);
+    add(`${k}.rate`, "Sparrate", k);
+  }
+  add("retireAge", "Ruhestand", "plan");
+  add("wish", "Bedarf", "plan");
+  add("stocks", "Aktienanteil bis zum Ruhestand", "assume");
+  add("stocksLater", "Aktienanteil im Ruhestand", "assume");
+  return out;
+}
+
+// --- Ändern: Danach passt immer alles zusammen, es gibt keine ungültigen Zustände ----
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(lo, hi), Math.max(lo, v));
+
+function fixPerson(p: PersonState, years: number, end: number): PersonState {
+  const age = clamp(Math.round(p.age), 16, 90);
+  const from = clamp(Math.round(p.from), age, age + Math.max(0, years - 1));
   return {
-    rentenwert: o.rentenwert,
-    durchschnittsentgelt: o.durchschnittsentgelt,
-    bbg: o.bbg,
-    regelaltersgrenze: 67,
-    fruehesterRentenbeginn: 63,
-    sparerpauschbetrag: 1000,
-    ...s.overrides,
+    ...p,
+    age,
+    from,
+    to: clamp(Math.round(p.to), from + 1, Math.max(from + 1, age + years)),
+    giftAge: clamp(Math.round(p.giftAge), age, age + end - 1),
   };
 }
 
-const whole = (v: number, max: number) => Math.min(max, Math.max(0, Math.round(v || 0)));
+export function fix(s: State): State {
+  const age = clamp(Math.round(s.p1.age), 16, 90);
+  const retireAge = clamp(Math.round(s.retireAge), age, 90);
+  const endAge = clamp(Math.round(s.endAge), Math.max(retireAge + 3, 75), 110);
+  const years = retireAge - age;
+  const end = endAge - age;
+  return {
+    ...s,
+    p1: fixPerson(s.p1, years, end),
+    p2: fixPerson(s.p2, years, end),
+    retireAge,
+    endAge,
+    wish: Math.max(100, s.wish),
+    changeAge: clamp(Math.round(s.changeAge), retireAge + 1, endAge - 1),
+  };
+}
 
-export type InheritEntry = {
-  who: 1 | 2;
-  amount: number | null;
-  age: number | null;
-  /** Dieses Erbe fehlt noch ganz oder teilweise. */
-  missing: boolean;
-  /** Warum es noch nicht mitzählt. null = zählt mit oder ist absichtlich leer. */
-  issue: string | null;
-  year: number | null;
-};
-
-/** Alle eingeschalteten Erben. Das der zweiten Person zählt nur, solange sie dabei ist. */
-export function inheritEntries(s: State): InheritEntry[] {
-  const list = [
-    { who: 1 as const, on: s.inheritOn, amount: s.inheritAmount, age: s.inheritAge, now: s.p1.age },
-    { who: 2 as const, on: s.partner && s.inherit2On, amount: s.inherit2Amount, age: s.inherit2Age, now: s.p2.age },
-  ].filter((x) => x.on);
-  const end = s.endAge - s.p1.age;
-  return list.map(({ who, amount, age, now }) => {
-    const base = { who, amount, age, year: null };
-    if (amount === 0) return { ...base, missing: false, issue: null };
-    if (amount === null || age === null)
-      return { ...base, missing: true, issue: "Zählt erst, wenn Betrag und Alter eingetragen sind." };
-    if (age < now) return { ...base, missing: false, issue: `Das Alter dabei muss mindestens ${now} sein.` };
-    if (age - now >= end)
-      return { ...base, missing: false, issue: `Das Alter dabei muss unter ${now + end} liegen, bis dahin ist geplant.` };
-    return { ...base, missing: false, issue: null, year: Math.round(age - now) };
+/** Haushalte zu zweit brauchen nach der OECD-Skala rund das 1,5-Fache. Als Startwert, bis es jemand besser weiß. */
+export function switchPartner(s: State, on: boolean): State {
+  if (on === s.partner) return s;
+  const guess = on ? Math.round((s.wish * 1.5) / 100) * 100 : Math.round(s.wish / 1.5 / 100) * 100;
+  return fix({
+    ...s,
+    partner: on,
+    wish: s.wishOther ?? guess,
+    wishOther: s.wish,
+    known: s.wishOther === null ? s.known.filter((k) => k !== "wish") : s.known,
   });
 }
 
-/** Warum die Zeit mit weniger Einkommen noch nicht mitzählt. null = zählt mit. */
-export function pauseIssue(x: Extra, age: number, stopAge: number): string | null {
-  if (x.from === null || x.to === null || x.salary === null || x.rate === null)
-    return "Zählt erst, wenn alle vier Felder ausgefüllt sind. 0 ist erlaubt.";
-  if (x.to <= x.from) return "„Bis Alter“ muss größer sein als „Von Alter“.";
-  if (x.to <= age) return "Diese Zeit liegt in der Vergangenheit. Ihre Punkte stehen schon in der Renteninformation.";
-  if (x.from >= stopAge) return "Diese Zeit liegt nach dem Ruhestandsbeginn.";
-  return null;
+/** Sparrate des Haushalts ändern, Aufteilung wie bisher, auf ganze Euro. */
+export function withTotalRate(s: State, total: number): State {
+  if (!s.partner) return { ...s, p1: { ...s.p1, rate: total } };
+  const first = Math.round(splitRate([s.p1, s.p2], total)[0]!);
+  return { ...s, p1: { ...s.p1, rate: first }, p2: { ...s.p2, rate: total - first } };
 }
+export const householdRate = (s: State) => totalRate(s.partner ? [s.p1, s.p2] : [s.p1]);
 
-/** Was beim Versorgungswerk noch fehlt. null = vollständig. */
-export function fundIssue(x: Extra): string | null {
-  if (x.fundEarned === null) return "Bitte die Rente laut Mitteilung eintragen. Bis dahin zählt sie als 0.";
-  if (x.fundStart < 60 || x.fundStart > 72) return "Der Rentenbeginn muss zwischen 60 und 72 liegen.";
-  return null;
-}
+// --- Eingaben -> Rechengrößen --------------------------------------------------
 
-function withExtra(p: Person, x: Extra, stopAge: number, epKnown: boolean): Person {
+function toPerson(p: PersonState, o: Official): Person {
   return {
-    ...p,
-    // Mit Versorgungswerk bringt das Gehalt keine Entgeltpunkte. Es zählen nur eigene Punkte von früher.
-    ...(x.fundOn
-      ? {
-          salary: 0,
-          ep: epKnown ? p.ep : 0,
-          fund: {
-            earned: x.fundEarned ?? 0,
-            perYear: x.fundPerYear,
-            salary: p.salary,
-            start: Math.min(72, Math.max(60, Math.round(x.fundStart || 67))),
-            deduction: x.fundDeduction,
-          },
-        }
-      : { fund: null }),
-    pause:
-      x.pauseOn && !pauseIssue(x, p.age, stopAge)
-        ? { from: x.from!, to: x.to!, salary: x.fundOn ? 0 : x.salary!, rate: x.rate!, fundSalary: x.salary! }
-        : null,
-    children: x.childrenOn ? whole(x.children ?? 0, 12) : 0,
+    age: p.age,
+    salary: p.salary,
+    kind: p.kind,
+    points: p.kind === "drv" ? (p.points ?? guessPoints(p, o)) : p.oldPoints,
+    insured: p.insured,
+    children: p.kidsOn ? p.kids : 0,
+    fund: { earned: p.earned ?? guessEarned(p, o), perYear: p.perYear, start: p.fundStart, deduction: p.fundCut },
+    capital: p.capital,
+    rate: p.rate,
+    growth: p.growth,
+    pause: p.pauseOn ? { from: p.from, to: p.to, salary: p.pauseSalary, rate: p.pauseRate } : null,
   };
 }
 
-export function toInputs(s: State): Inputs {
-  const age = whole(s.p1.age, 120);
-  const years = whole(s.retireAge - age, 80);
-  const age2 = whole(s.p2.age, 120);
+export function toInputs(raw: State): Inputs {
+  const s = fix(raw);
+  const o = officialOf(s);
+  const people = s.partner ? [s.p1, s.p2] : [s.p1];
   return {
-    partner: s.partner,
+    persons: people.map((p) => toPerson(p, o)),
+    years: s.retireAge - s.p1.age,
+    duration: s.endAge - s.retireAge,
     wish: s.wish,
-    otherIncome: s.otherIncome,
+    change: s.changeOn ? { year: s.changeAge - s.p1.age, factor: s.changeTo / 100 } : null,
+    other: s.other,
+    health: s.healthOn ? { amount: s.health } : null,
+    gifts: people.filter((p) => p.giftOn && p.gift > 0).map((p) => ({ amount: p.gift, year: p.giftAge - p.age })),
     ter: s.ter,
-    deductions: s.deductions,
-    kest: s.kest,
-    teilfreistellung: s.teilfreistellung,
-    kirchensteuer: s.kirchensteuer,
-    taxMode: s.taxMode,
-    mcSdAcc: s.mcSdAcc,
-    mcSdWd: s.mcSdWd,
-    p1: withExtra({ ...s.p1, age }, s.x1, age + years, s.edited.includes("p1.ep")),
-    p2: withExtra({ ...s.p2, age: age2 }, s.x2, age2 + years, s.edited.includes("p2.ep")),
-    inherit: inheritEntries(s).flatMap((x) => (x.year === null ? [] : [{ amount: x.amount!, year: x.year }])),
-    years,
-    duration: whole(s.endAge - (age + years), 80),
-    settings: settingsOf(s),
+    deduction: s.cut,
+    church: s.church,
+    market: market(s.mood, s.stocks, s.stocksLater),
+    official: o,
   };
 }
 
-/** Zweite Person ein- oder ausschalten. Beide Wunsch-Einkommen bleiben gemerkt. */
-export function switchPartner(s: State, on: boolean): Partial<State> {
-  if (on)
-    return s.wishCouple
-      ? { partner: true, wishSingle: s.wish, wish: s.wishCouple, wishPending: false }
-      : { partner: true, wishSingle: s.wish, wishPending: true };
-  return {
-    partner: false,
-    wishCouple: s.wishPending ? null : s.wish,
-    wish: s.wishSingle ?? s.wish,
-    wishSingle: null,
-    wishPending: false,
-  };
-}
+// --- Speichern -----------------------------------------------------------------
 
-export const partnerName = (s: State) => s.name2.trim() || "Partner/in";
+const KEY = "altersvorsorge-rechner-v3";
+const OLD_KEY = "altersvorsorge-rechner-v2";
+const THEME = `${KEY}-ansicht`;
 
-/** Meldung, solange die Eingaben keine sinnvolle Rechnung erlauben. */
-export function problem(s: State): string | null {
-  if (s.p1.age < 15 || s.p1.age > 100) return "Bitte dein Alter eintragen.";
-  if (s.partner && (s.p2.age < 15 || s.p2.age > 100)) return `Bitte das Alter von ${partnerName(s)} eintragen.`;
-  if (s.partner && s.wishPending) return "Wie viel braucht ihr zusammen im Monat? Bitte unter „Euer Ruhestand“ eintragen.";
-  if (!s.wish) return "Bitte dein Wunsch-Einkommen im Ruhestand eintragen.";
-  if (s.retireAge < 30 || s.retireAge > 80) return "Bitte ein Ruhestandsalter zwischen 30 und 80 eintragen.";
-  if (s.endAge <= Math.max(s.retireAge, s.p1.age) || s.endAge > 115)
-    return "„Geld soll reichen bis“ muss nach dem Ruhestandsbeginn liegen, höchstens bei 115.";
-  if (settingsOf(s).durchschnittsentgelt <= 0) return "Das Durchschnittsentgelt darf nicht leer sein.";
-  return null;
-}
-
-const KEY = "altersvorsorge-rechner-v2";
-const OLD_KEY = "altersvorsorge-rechner-v1";
-
-export const CORE = ["age", "salary", "ep", "capital", "rate", "retire", "wish"].map((k) => `p1.${k}`);
-export const CORE2 = ["age", "salary", "ep", "capital", "rate"].map((k) => `p2.${k}`);
+/** Frühere Auswahl zur Schwankung -> Aktienanteil. */
+const SHARE: Record<number, number> = { 15: 100, 11: 70, 8: 50, 6: 20, 1: 0 };
+const toShare = (sd: unknown) => SHARE[Number(sd)] ?? clamp(Math.round((Number(sd) || 15) / 1.5) * 10, 0, 100);
 
 /** Eingaben aus der Vorgängerversion übernehmen. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function migrate(old: any): State {
-  const p1 = loadPerson(d.p1, old.p1);
-  const p2 = loadPerson(d.p2, old.p2);
-  const years = old.years ?? d.years;
-  const duration = old.duration ?? d.duration;
-  const st = old.settings ?? {};
-  const was = { rentenwert: 42.52, durchschnittsentgelt: 51944, regelaltersgrenze: 67, fruehesterRentenbeginn: 63, sparerpauschbetrag: 1000 };
-  const overrides: Partial<Settings> = {};
-  for (const k of Object.keys(was) as (keyof typeof was)[])
-    if (st[k] !== undefined && Math.abs(st[k] - was[k]) > 1e-9) overrides[k] = st[k];
-  if (st.maxEp !== undefined && Math.abs(st.maxEp - 1.95) > 1e-9)
-    overrides.bbg = Math.round(st.maxEp * (st.durchschnittsentgelt ?? was.durchschnittsentgelt));
-  const edited: string[] = [];
-  for (const k of ["age", "salary", "ep", "capital", "rate"] as const) {
-    if (p1[k] !== d.p1[k]) edited.push(`p1.${k}`);
-    if (p2[k] !== d.p2[k]) edited.push(`p2.${k}`);
-  }
-  if (years !== d.years) edited.push("p1.retire");
-  if (old.wish !== undefined && old.wish !== d.wish) edited.push("p1.wish");
-  const s = { ...DEFAULT_STATE };
-  for (const k of ["partner", "wish", "otherIncome", "ter", "deductions", "kest", "teilfreistellung", "kirchensteuer", "taxMode", "mcSdAcc", "mcSdWd"] as const)
-    if (old[k] !== undefined) (s as Record<string, unknown>)[k] = old[k];
-  return { ...s, p1, p2, overrides, edited, retireAge: p1.age + years, endAge: p1.age + years + duration };
-}
-
-/** Frühere Fassungen fragten nach zwei Mitteilungen und einem eigenen Zuwachs in der Teilzeit. */
-type OldExtra = Partial<Extra> & { fundPrev?: number | null; fundDirect?: boolean; fundGain?: number | null };
-const loadExtra = ({ fundPrev, fundDirect, fundGain, ...x }: OldExtra = {}): Extra => {
-  const out = { ...EMPTY, ...x };
-  if (!fundDirect && fundPrev != null)
-    out.fundPerYear = out.fundEarned !== null && out.fundEarned >= fundPrev ? out.fundEarned - fundPrev : null;
-  if (out.fundOn && fundGain === 0) out.salary ??= 0;
-  return out;
-};
-
-/** Kursgewinn und "Gehalt nach dem Sparen" werden nicht mehr abgefragt und zählen deshalb auch nicht heimlich mit. */
-const loadPerson = (base: Person, p?: Partial<Person>): Person => ({ ...base, ...p, gain: 0, salaryAfter: null });
-
-/** Offene Felder unter "Mehr zu ...". */
-export const openMore = (x: Extra) =>
-  [...(x.pauseOn ? [x.from, x.to, x.salary, x.rate] : []), ...(x.childrenOn ? [x.children] : [])].filter((v) => v === null)
-    .length;
-
-/** Anzahl der Angaben, die noch Platzhalter oder leer sind. */
-export function openCount(s: State): number {
-  const known = (k: string) => s.edited.includes(k) && !(k === "p1.wish" && s.partner && s.wishPending);
-  const person = (keys: string[], x: Extra) => {
-    let n = keys.filter((k) => !known(k) && !(x.fundOn && k.endsWith(".ep"))).length;
-    if (x.fundOn && x.fundEarned === null) n++;
-    n += openMore(x);
-    return n;
+  const edited: string[] = old.edited ?? [];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const one = (k: "p1" | "p2", x: any = {}, giftOn: boolean, gift: number | null, giftAge: number | null): PersonState => {
+    const p = { ...DEFAULT_STATE[k], ...(old[k] ?? {}) };
+    const fund = k === "p2" && !!x.fundOn;
+    const ep = edited.includes(`${k}.ep`) ? Number(p.ep) || 0 : null;
+    // Ganz früher wurde der Zuwachs aus zwei Mitteilungen berechnet.
+    const diff = x.fundPrev != null && x.fundEarned != null && !x.fundDirect && x.fundEarned >= x.fundPrev ? x.fundEarned - x.fundPrev : null;
+    const base = person(p.age, p.salary, p.capital, p.rate);
+    const pause = !!x.pauseOn && [x.from, x.to, x.salary, x.rate].every((v) => v != null);
+    const giftFull = giftOn && gift != null && giftAge != null;
+    return {
+      ...base,
+      kind: fund ? "fund" : "drv",
+      points: fund ? null : ep,
+      oldPoints: fund ? (ep ?? 0) : 0,
+      insured: p.insuredYears ?? null,
+      earned: x.fundEarned ?? null,
+      perYear: x.fundPerYear ?? diff,
+      fundStart: x.fundStart ?? 67,
+      fundCut: x.fundDeduction ?? 27,
+      growth: p.growth ?? 1,
+      ...(pause ? { pauseOn: true, from: x.from, to: x.to, pauseSalary: x.salary, pauseRate: x.rate } : {}),
+      ...(x.childrenOn && x.children ? { kidsOn: true, kids: x.children } : {}),
+      ...(gift != null ? { gift } : {}),
+      ...(giftAge != null ? { giftAge } : {}),
+      giftOn: giftFull,
+    };
   };
-  return (
-    person(CORE, s.x1) +
-    (s.partner ? person(CORE2, s.x2) : 0) +
-    inheritEntries(s).reduce((a, x) => a + (x.missing ? [x.amount, x.age].filter((q) => q === null).length : 0), 0)
-  );
+  // Früher galt ein Schalter für beide Erben.
+  const both = old.inherit2On === undefined && old.inheritOn;
+  const wish = old.wishPending ? Math.round(((old.wishSingle ?? old.wish) * 1.5) / 100) * 100 : old.wish;
+  const pick = <T,>(v: T | undefined | null, d: T) => (v === undefined || v === null ? d : v);
+  const known = edited.filter((k) => !k.endsWith(".ep")).map((k) => (k === "p1.retire" ? "retireAge" : k === "p1.wish" ? "wish" : k));
+  return fix({
+    ...DEFAULT_STATE,
+    partner: !!old.partner,
+    name: old.name2 ?? "",
+    p1: one("p1", old.x1, !!old.inheritOn, old.inheritAmount, old.inheritAge),
+    p2: one("p2", old.x2, both || !!old.inherit2On, old.inherit2Amount, old.inherit2Age),
+    retireAge: pick(old.retireAge, DEFAULT_STATE.retireAge),
+    endAge: pick(old.endAge, DEFAULT_STATE.endAge),
+    wish: pick(wish, DEFAULT_STATE.wish),
+    wishOther: old.partner ? pick(old.wishSingle, null) : pick(old.wishCouple, null),
+    other: pick(old.otherIncome, 0),
+    stocks: toShare(pick(old.mcSdAcc, 15)),
+    stocksLater: toShare(pick(old.mcSdWd, 6)),
+    ter: pick(old.ter, 0.2),
+    cut: pick(old.deductions, 18),
+    church: !!old.kirchensteuer,
+    overrides: Object.fromEntries(
+      Object.entries(old.overrides ?? {}).filter(([k]) => ["rentenwert", "durchschnittsentgelt", "bbg"].includes(k)),
+    ),
+    known: old.wishPending ? known.filter((k) => k !== "wish") : known,
+    ready: known.length > 0 || !!old.partner,
+    news: known.length > 0 || !!old.partner,
+  });
 }
-
-/** Früher galt ein Schalter für beide. Jetzt hat jede Person einen eigenen. */
-const loadInherit = (s: Partial<State>): Partial<State> => {
-  if (s.inherit2On !== undefined || !s.inheritOn) return {};
-  const own = s.inheritAmount != null || s.inheritAge != null;
-  const other = s.inherit2Amount != null || s.inherit2Age != null;
-  return { inheritOn: own || !other, inherit2On: other };
-};
 
 export function load(): State {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const s = JSON.parse(raw);
-      return {
+      return fix({
         ...DEFAULT_STATE,
         ...s,
-        ...loadInherit(s),
-        p1: loadPerson(d.p1, s.p1),
-        p2: loadPerson(d.p2, s.p2),
-        // Das Versorgungswerk gibt es nur noch bei der zweiten Person.
-        x1: { ...loadExtra(s.x1), fundOn: false },
-        x2: loadExtra(s.x2),
-      };
+        p1: { ...DEFAULT_STATE.p1, ...s.p1 },
+        p2: { ...DEFAULT_STATE.p2, ...s.p2 },
+      });
     }
     const old = localStorage.getItem(OLD_KEY);
     if (old) return migrate(JSON.parse(old));
   } catch {
-    /* Speicher nicht verfügbar */
+    /* Speicher nicht verfügbar oder unlesbar */
   }
   return DEFAULT_STATE;
 }
@@ -341,16 +358,17 @@ export function save(s: State) {
   }
 }
 
-export function loadDark(): boolean {
+/** Dunkel ist der Normalfall, hell nur auf Wunsch. */
+export function loadLight(): boolean {
   try {
-    return (localStorage.getItem(`${KEY}-theme`) ?? localStorage.getItem(`${OLD_KEY}-theme`)) === "dark";
+    return localStorage.getItem(THEME) === "hell";
   } catch {
     return false;
   }
 }
-export function saveDark(dark: boolean) {
+export function saveLight(light: boolean) {
   try {
-    localStorage.setItem(`${KEY}-theme`, dark ? "dark" : "light");
+    localStorage.setItem(THEME, light ? "hell" : "dunkel");
   } catch {
     /* Speicher nicht verfügbar */
   }

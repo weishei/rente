@@ -1,498 +1,384 @@
-// Rechenkern für den Altersvorsorge-Rechner. Reine Funktionen, keine Seiteneffekte.
+// Rechenkern: Renten, Bedarf, Ansparen und Entnehmen im mittleren Verlauf.
+// Reine Funktionen ohne Seiteneffekte. Gerechnet wird Jahr für Jahr, Ergebnisse in heutiger Kaufkraft.
+import {
+  ALLOWANCE,
+  EARLIEST_AGE,
+  FUND_RATE,
+  MIN_INSURED,
+  REGULAR_AGE,
+  TAX,
+  TAX_CHURCH,
+  fundPercent,
+  type Official,
+} from "./official";
+import type { Market } from "./market";
+
+/** Rentenart: gesetzlich, Versorgungswerk oder keine von beiden. */
+export type Kind = "drv" | "fund" | "none";
+
+/** Zeit mit weniger Einkommen. Alter dieser Person, "to" zählt nicht mehr mit. */
+export type Pause = { from: number; to: number; salary: number; rate: number };
 
 export type Person = {
   age: number;
+  /** Bruttojahresgehalt. */
   salary: number;
-  ep: number;
+  kind: Kind;
+  /** Entgeltpunkte bisher. Mit Versorgungswerk: Punkte aus der Zeit davor. */
+  points: number;
+  /** Versicherungsjahre bis heute. null = geschätzt ab dem 17. Geburtstag. */
+  insured: number | null;
+  /** Kinder, deren Erziehungszeit noch nicht in den Entgeltpunkten steckt. */
+  children: number;
+  /**
+   * Versorgungswerk, brutto im Monat: bisher erreicht, Zuwachs je Arbeitsjahr (null = aus dem Gehalt
+   * geschätzt), Beginn (Alter) und Abzüge in Prozent.
+   */
+  fund: { earned: number; perYear: number | null; start: number; deduction: number };
   capital: number;
-  gain: number;
+  /** Sparrate im Monat und ihre jährliche Erhöhung in Prozent. */
   rate: number;
   growth: number;
-  /** Bruttojahresgehalt, sobald nicht mehr gespart wird. null = Gehalt bleibt gleich. */
-  salaryAfter?: number | null;
-  /** Zeit mit weniger Einkommen, Alter dieser Person, "to" zählt nicht mehr mit. */
-  pause?: { from: number; to: number; salary: number; rate: number; fundSalary?: number } | null;
-  /**
-   * Versorgungswerk statt gesetzlicher Rente. Beträge brutto im Monat, heutige Kaufkraft:
-   * bisher erreicht, Zuwachs je weiterem Arbeitsjahr (null = aus dem Gehalt geschätzt),
-   * Beginn (Alter), eigener Abzug in Prozent, Bruttojahresgehalt.
-   */
-  fund?: { earned: number; perYear: number | null; start: number; deduction: number; salary: number } | null;
-  /** Kinder, deren Erziehungszeit noch nicht in den Entgeltpunkten steckt. */
-  children?: number;
-  /** Versicherungsjahre bis heute. null/fehlt = geschätzt ab dem 17. Geburtstag. */
-  insuredYears?: number | null;
-  /** Künftige Punkte fest vorgeben (nur intern für "Sparen beenden"). */
-  futurePoints?: number;
+  pause: Pause | null;
 };
 
-/** Erbe nach Steuern in heutiger Kaufkraft, "year" = volle Jahre ab heute. */
-export type Inheritance = { amount: number; year: number };
-
-export type Settings = {
-  rentenwert: number;
-  durchschnittsentgelt: number;
-  /** Beitragsbemessungsgrenze Rente pro Jahr. */
-  bbg: number;
-  regelaltersgrenze: number;
-  fruehesterRentenbeginn: number;
-  sparerpauschbetrag: number;
-};
+/** Erbe nach Steuern in heutiger Kaufkraft. "year" = volle Jahre ab heute. */
+export type Gift = { amount: number; year: number };
 
 export type Inputs = {
-  p1: Person;
-  p2: Person;
-  partner: boolean;
+  /** Eine oder zwei Personen. Person 1 gibt das Alter auf der Zeitachse vor. */
+  persons: Person[];
+  /** Jahre bis zum Ruhestand und Jahre im Ruhestand. */
   years: number;
   duration: number;
+  /** Gewünschtes Monatsgeld für alle zusammen, nach Steuern. */
   wish: number;
-  otherIncome: number;
+  /** Ab einem Jahr (ab heute gezählt) ein anderer Bedarf, z. B. 0.8 = 80 %. */
+  change: { year: number; factor: number } | null;
+  /** Weitere Einkünfte im Monat ab dem ersten Ruhestandstag, nach Steuern. */
+  other: number;
+  /** Krankenversicherung, bis die Rente beginnt. null = nicht einrechnen, amount null = geschätzt. */
+  health: { amount: number | null } | null;
+  gifts: Gift[];
+  /** Fondskosten im Jahr in Prozent. */
   ter: number;
-  deductions: number;
-  kest: boolean;
-  teilfreistellung: boolean;
-  kirchensteuer: boolean;
-  taxMode: "A" | "B";
-  mcSdAcc: number;
-  mcSdWd: number;
-  settings: Settings;
-  /** Ein Eintrag je Erbe. Leer oder null = kein Erbe. */
-  inherit?: Inheritance[] | null;
+  /** Abzüge von der gesetzlichen Rente in Prozent (Kranken-, Pflegeversicherung, Steuern). */
+  deduction: number;
+  church: boolean;
+  market: Market;
+  official: Official;
 };
 
-export type Scenario = {
-  key: "vorsichtig" | "realistisch" | "zuversichtlich";
-  name: string;
-  ret: number;
-  infl: number;
-  wRet: number;
-  abschlag: number;
-};
+/** Abweichung vom Plan: Das Sparen endet nach stopYear vollen Jahren. */
+export type Options = { stopYear?: number };
 
-export const SCENARIOS: Scenario[] = [
-  { key: "vorsichtig", name: "Vorsichtig", ret: 4, infl: 3, wRet: 2, abschlag: 20 },
-  { key: "realistisch", name: "Realistisch", ret: 6, infl: 2, wRet: 3, abschlag: 10 },
-  { key: "zuversichtlich", name: "Zuversichtlich", ret: 8, infl: 2, wRet: 4, abschlag: 0 },
-];
+export const taxRate = (i: Inputs) => (i.church ? TAX_CHURCH : TAX);
 
-// Amtliche Werte je Kalenderjahr. Quellen: BMAS/DRV, geprüft am 27.12.2026.
-// Durchschnittsentgelte sind vorläufige Werte. Der Rentenwert ändert sich zum 1. Juli.
-export function officialValues(today = new Date()) {
-  const y2027 = today.getTime() >= new Date(2027, 0, 1).getTime();
-  return y2027
-    ? { year: 2027, durchschnittsentgelt: 53452, bbg: 106200, rentenwert: 42.52 }
-    : { year: 2026, durchschnittsentgelt: 51944, bbg: 101400, rentenwert: 42.52 };
+// --- Sparen ------------------------------------------------------------------
+
+export const inPause = (p: Person, y: number) => !!p.pause && p.age + y >= p.pause.from && p.age + y < p.pause.to;
+
+/** Sparrate einer Person im Jahr y ab heute. */
+export const rateInYear = (p: Person, y: number) =>
+  inPause(p, y) ? p.pause!.rate : p.rate * Math.pow(1 + p.growth / 100, y);
+
+/** Einzahlung aller Personen je Monat im Jahr y. */
+export function payIn(i: Inputs, y: number, o: Options = {}): number {
+  if (o.stopYear !== undefined && y >= o.stopYear) return 0;
+  return i.persons.reduce((a, p) => a + rateInYear(p, y), 0);
 }
 
-/** Sind die hinterlegten amtlichen Werte überholt? */
-export function outdated(today = new Date()): string | null {
-  if (today.getTime() >= new Date(2028, 0, 1).getTime())
-    return "Die amtlichen Werte im Rechner stammen aus 2027. Bitte unter „Amtliche Werte“ aktualisieren.";
-  if (today.getTime() >= new Date(2027, 6, 1).getTime())
-    return "Der Rentenwert ändert sich zum 1. Juli 2027. Bitte unter „Amtliche Werte“ aktualisieren.";
-  return null;
+export const totalRate = (persons: { rate: number }[]) => persons.reduce((a, p) => a + p.rate, 0);
+
+/** Sparraten so ändern, dass zusammen "total" herauskommt. Die Aufteilung bleibt gleich. */
+export function splitRate(persons: { rate: number }[], total: number): number[] {
+  const now = totalRate(persons);
+  return persons.map((p, n) => (now > 0 ? (p.rate * total) / now : n === 0 ? total : 0));
 }
 
-export const DEFAULT_SETTINGS: Settings = {
-  rentenwert: officialValues().rentenwert,
-  durchschnittsentgelt: officialValues().durchschnittsentgelt,
-  bbg: officialValues().bbg,
-  regelaltersgrenze: 67,
-  fruehesterRentenbeginn: 63,
-  sparerpauschbetrag: 1000,
-};
+export const giftInYear = (i: Inputs, y: number) => i.gifts.reduce((a, g) => a + (g.year === y ? g.amount : 0), 0);
 
-export const DEFAULT_INPUTS: Inputs = {
-  p1: { age: 35, salary: 65000, ep: 12, capital: 20000, gain: 0, rate: 400, growth: 1 },
-  p2: { age: 33, salary: 45000, ep: 9, capital: 10000, gain: 0, rate: 200, growth: 1 },
-  partner: false,
-  years: 32,
-  duration: 25,
-  wish: 3000,
-  otherIncome: 0,
-  ter: 0.2,
-  deductions: 18,
-  kest: true,
-  teilfreistellung: true,
-  kirchensteuer: false,
-  taxMode: "A",
-  mcSdAcc: 15,
-  mcSdWd: 6,
-  settings: DEFAULT_SETTINGS,
-};
+export const capitalToday = (i: Inputs) => i.persons.reduce((a, p) => a + p.capital, 0);
 
-export const taxRate = (kirche: boolean) => (kirche ? 0.2782 : 0.26375);
+// --- Gesetzliche Rente ---------------------------------------------------------
 
-export const activePersons = (i: Inputs): Person[] => (i.partner ? [i.p1, i.p2] : [i.p1]);
+/** Entgeltpunkte im Jahr, gedeckelt durch die Beitragsbemessungsgrenze. */
+export const pointsPerYear = (salary: number, o: Official) => Math.min(Math.max(0, salary), o.bbg) / o.durchschnittsentgelt;
 
-/** Summe aller Erben im Jahr y ab heute (heutige Kaufkraft). */
-export const giftInYear = (i: Inputs, y: number) =>
-  (i.inherit ?? []).reduce((a, g) => a + (g.year === y ? g.amount : 0), 0);
-
-export const inPause = (p: Person, y: number) =>
-  !!p.pause && p.age + y >= p.pause.from && p.age + y < p.pause.to;
-
-/** Monatliche Sparrate im Jahr y. Mehr sparen (extra) wirkt nur außerhalb der Zeit mit weniger Einkommen. */
-export const rateInYear = (p: Person, y: number, extra = 0) =>
-  inPause(p, y) ? p.pause!.rate : (p.rate + extra) * Math.pow(1 + p.growth / 100, y);
-
-// --- 1) Ansparphase -------------------------------------------------------
-
-export type Accumulation = {
-  capital: number; // nominal, vor Steuer
-  contributions: number;
-  taxPaid: number;
-  netCapital: number; // nominal, nach Steuer (Variante A)
-  real: number; // heutige Kaufkraft
-  realContributions: number;
-  realGain: number;
-  path: { month: number; value: number }[]; // real
-};
-
-export function accumulate(
-  inputs: Inputs,
-  sc: Scenario,
-  opts: { extraRate?: number; annualReturns?: number[]; stopYear?: number } = {},
-): Accumulation {
-  const persons = activePersons(inputs);
-  const months = Math.max(0, Math.round(inputs.years * 12));
-  const fixedMonthly = Math.pow(1 + (sc.ret - inputs.ter) / 100, 1 / 12) - 1;
-
-  let cap = persons.reduce((a, p) => a + p.capital, 0);
-  let contrib = persons.reduce((a, p) => a + Math.max(0, p.capital - p.gain), 0);
-  let sum = 0;
-  const path: { month: number; value: number }[] = [];
-
-  for (let m = 0; m < months; m++) {
-    const yearIndex = Math.floor(m / 12);
-    if (m % 12 === 0) {
-      const stopped = opts.stopYear !== undefined && yearIndex >= opts.stopYear;
-      sum = stopped
-        ? 0
-        : persons.reduce((a, p, i) => a + rateInYear(p, yearIndex, i === 0 ? (opts.extraRate ?? 0) : 0), 0);
-      const gift = giftInYear(inputs, yearIndex);
-      if (gift > 0) {
-        const nominal = gift * Math.pow(1 + sc.infl / 100, yearIndex);
-        cap += nominal;
-        contrib += nominal;
-      }
-    }
-    const mr = opts.annualReturns
-      ? Math.pow(1 + ((opts.annualReturns[yearIndex] ?? 0) - inputs.ter) / 100, 1 / 12) - 1
-      : fixedMonthly;
-    cap = cap * (1 + mr) + sum;
-    contrib += sum;
-    path.push({ month: m + 1, value: cap / Math.pow(1 + sc.infl / 100, (m + 1) / 12) });
-  }
-
-  // 2) Steuer am Ende der Ansparphase (Variante A)
-  let taxPaid = 0;
-  if (inputs.kest && inputs.taxMode === "A") {
-    const gain = cap - contrib;
-    const allowance =
-      inputs.settings.sparerpauschbetrag * Math.max(1, inputs.years) * persons.length;
-    // Erst die Teilfreistellung (§ 20 InvStG), dann der Pauschbetrag (§ 20 Abs. 9 EStG).
-    const base = Math.max(0, gain * (inputs.teilfreistellung ? 0.7 : 1) - allowance);
-    taxPaid = base * taxRate(inputs.kirchensteuer);
-  }
-  const netCapital = cap - taxPaid;
-  const deflator = Math.pow(1 + sc.infl / 100, inputs.years);
-  const real = netCapital / deflator;
-  const realContributions = Math.min(real, contrib / deflator);
-
-  if (path.length) path[path.length - 1] = { month: months, value: real };
-
-  return {
-    capital: cap,
-    contributions: contrib,
-    taxPaid,
-    netCapital,
-    real,
-    realContributions,
-    realGain: Math.max(0, real - realContributions),
-    path,
-  };
-}
-
-// --- 4) Gesetzliche Rente -------------------------------------------------
-
-export type Pension = {
-  startAge: number;
-  entgeltpunkte: number;
-  zugangsfaktor: number;
-  brutto: number;
-  netto: number;
-};
-
-/** Entgeltpunkte pro Jahr, gedeckelt durch die Beitragsbemessungsgrenze. */
-export const pointsPerYear = (salary: number, s: Settings) =>
-  Math.min(salary, s.bbg) / s.durchschnittsentgelt;
-
-/** Gehalt im Jahr y; ab Jahr "switchYear" gilt das Gehalt nach dem Sparen, falls eingetragen. */
-const salaryInYear = (p: Person, y: number, switchYear: number) =>
-  inPause(p, y) ? p.pause!.salary : y >= switchYear && p.salaryAfter != null ? p.salaryAfter : p.salary;
-
-export function futurePoints(p: Person, years: number, s: Settings, switchYear = Infinity): number {
-  let sum = 0;
-  for (let y = 0; y < years; y++) sum += pointsPerYear(salaryInYear(p, y, switchYear), s);
-  return sum;
-}
+const salaryInYear = (p: Person, y: number) => (inPause(p, y) ? p.pause!.salary : p.salary);
 
 /**
- * Punkte für Kindererziehung: 1 Punkt je Jahr, 3 Jahre je Kind, zusammen mit dem eigenen
- * Verdienst höchstens bis zur Beitragsbemessungsgrenze (§ 70 Abs. 2 SGB VI).
- * Gibt es eine Zeit mit weniger Einkommen, liegen die Erziehungsjahre zuerst darin.
+ * Punkte für Kindererziehung: 1 Punkt je Jahr, 3 Jahre je Kind, zusammen mit dem eigenen Verdienst höchstens
+ * bis zur Beitragsbemessungsgrenze (§ 70 Abs. 2 SGB VI). In einer Zeit mit weniger Einkommen zuerst dort.
+ * Gehalt mit Versorgungswerk zählt nicht als eigener Verdienst in der gesetzlichen Rente.
  */
-export function childPoints(p: Person, s: Settings): number {
-  const years = 3 * Math.max(0, p.children ?? 0);
+export function childPoints(p: Person, o: Official): number {
+  const years = 3 * Math.max(0, p.children);
   if (!years) return 0;
-  const room = (salary: number) =>
-    Math.min(1, Math.max(0, s.bbg / s.durchschnittsentgelt - pointsPerYear(salary, s)));
+  const own = (salary: number) => (p.kind === "drv" ? pointsPerYear(salary, o) : 0);
+  const room = (salary: number) => Math.min(1, Math.max(0, o.bbg / o.durchschnittsentgelt - own(salary)));
   const low = p.pause ? Math.min(years, Math.max(0, p.pause.to - p.pause.from)) : 0;
   return low * room(p.pause?.salary ?? 0) + (years - low) * room(p.salary);
 }
 
-/** Für die Rente vor der Regelaltersgrenze nötig (§ 36, § 50 Abs. 4 SGB VI). */
-export const MIN_INSURED = 35;
-export const insuredToday = (p: Person) => p.insuredYears ?? Math.max(0, p.age - 17);
+/** Geschätzte Versicherungsjahre: Ab dem 17. Geburtstag zählen auch Schule und Studium. */
+export const insuredGuess = (age: number) => Math.max(0, age - 17);
 
-/**
- * Versicherungsjahre bis zum Ruhestand. Jahre ganz ohne Gehalt zählen nur mit,
- * wenn Kindererziehung angegeben ist.
- */
+/** Versicherungsjahre bis zum Ruhestand. Jahre ganz ohne Gehalt zählen nur mit Kindererziehung. */
 export function insuredAtRetirement(p: Person, years: number): number {
-  let sum = insuredToday(p);
-  for (let y = 0; y < years; y++)
-    if (!(inPause(p, y) && p.pause!.salary <= 0 && !p.children)) sum++;
+  let sum = p.insured ?? insuredGuess(p.age);
+  for (let y = 0; y < years; y++) if (!(inPause(p, y) && p.pause!.salary <= 0 && !p.children)) sum++;
   return sum;
 }
 
-export function pensionFor(p: Person, inputs: Inputs, sc: Scenario): Pension {
-  const s = inputs.settings;
-  const rentenalter = p.age + inputs.years;
-  const earliest =
-    !p.fund && insuredAtRetirement(p, inputs.years) >= MIN_INSURED ? s.fruehesterRentenbeginn : s.regelaltersgrenze;
-  const startAge = Math.max(rentenalter, earliest);
-  const ep = p.ep + childPoints(p, s) + (p.fund ? 0 : (p.futurePoints ?? futurePoints(p, inputs.years, s)));
-  const diffMonths = (startAge - s.regelaltersgrenze) * 12;
-  let zf = 1;
-  if (diffMonths < 0) zf = 1 - 0.003 * Math.min(Math.abs(diffMonths), 48);
-  else if (diffMonths > 0) zf = 1 + 0.005 * diffMonths;
-  const brutto = ep * zf * s.rentenwert * (1 - sc.abschlag / 100);
-  const netto = brutto * (1 - inputs.deductions / 100);
-  return { startAge, entgeltpunkte: ep, zugangsfaktor: zf, brutto, netto };
-}
+// --- Versorgungswerk -----------------------------------------------------------
 
-// So viel Prozent eines Beitrags werden zu jährlicher Rente, je nach Alter bei der Einzahlung.
-// Quelle: Satzung der Bayerischen Rechtsanwalts- und Steuerberaterversorgung, § 32, Tabelle 1,
-// Jahrgänge ab 1969, Rentenbemessungsfaktor 1,0000 (Stand 1.1.2026).
-const FUND_PERCENT: Record<number, number> = {
-  20: 13.5, 25: 12.0, 27: 11.5, 28: 11.2, 29: 11.0,
-  30: 10.7, 31: 10.4, 32: 10.2, 33: 10.0, 34: 9.7, 35: 9.5, 36: 9.3, 37: 9.1, 38: 8.8, 39: 8.6,
-  40: 8.4, 41: 8.2, 42: 8.1, 43: 7.9, 44: 7.7, 45: 7.5, 46: 7.3, 47: 7.2, 48: 7.0, 49: 6.8,
-  50: 6.7, 51: 6.5, 52: 6.4, 53: 6.3, 54: 6.1, 55: 6.0, 56: 5.9, 57: 5.7, 58: 5.6, 59: 5.5,
-  60: 5.4, 61: 5.3, 62: 5.3, 63: 5.2, 64: 5.1, 65: 5.0, 66: 4.9, 67: 4.8,
-};
-/** Beitragssatz wie in der gesetzlichen Rente, Arbeitgeberanteil inklusive. */
-const FUND_RATE = 0.186;
-export function fundPercent(age: number): number {
-  const a = Math.min(67, Math.max(20, Math.floor(age)));
-  // Unter 27 fehlen einzelne Alter: dann gilt der nächsthöhere bekannte, also vorsichtigere Wert.
-  for (let k = a; k <= 67; k++) if (FUND_PERCENT[k] !== undefined) return FUND_PERCENT[k]!;
-  return FUND_PERCENT[67]!;
-}
-
-/** Zuwachs der Monatsrente aus einem Jahr Beitrag, geschätzt aus dem Gehalt. */
-export const fundEstimate = (salary: number, age: number, s: Settings) =>
-  (Math.min(Math.max(0, salary), s.bbg) * FUND_RATE * fundPercent(age)) / 100 / 12;
+/** Zuwachs der Monatsrente aus einem Beitragsjahr, geschätzt aus dem Gehalt. */
+export const fundEstimate = (salary: number, age: number, o: Official) =>
+  (Math.min(Math.max(0, salary), o.bbg) * FUND_RATE * fundPercent(age)) / 100 / 12;
 
 /** Zuwachs der Monatsrente im Jahr y ab heute. Bei weniger Gehalt sinkt er im gleichen Verhältnis. */
-export function fundGainInYear(p: Person, y: number, s: Settings): number {
-  const f = p.fund!;
-  const salary = inPause(p, y) ? (p.pause!.fundSalary ?? 0) : f.salary;
-  if (f.perYear === null) return fundEstimate(salary, p.age + y, s);
-  if (!inPause(p, y)) return f.perYear;
-  const usual = Math.min(f.salary, s.bbg);
-  return usual > 0 ? (f.perYear * Math.min(salary, s.bbg)) / usual : 0;
+export function fundGain(p: Person, y: number, o: Official): number {
+  const salary = salaryInYear(p, y);
+  if (p.fund.perYear === null) return fundEstimate(salary, p.age + y, o);
+  if (!inPause(p, y)) return p.fund.perYear;
+  const usual = Math.min(p.salary, o.bbg);
+  return usual > 0 ? (p.fund.perYear * Math.min(salary, o.bbg)) / usual : 0;
 }
 
-/** Rente aus dem Versorgungswerk. Der Abschlag des Szenarios gilt auch hier. */
-export function fundPension(p: Person, inputs: Inputs, sc: Scenario): Pension {
-  const f = p.fund!;
-  let brutto = f.earned;
-  for (let y = 0; y < inputs.years; y++) brutto += fundGainInYear(p, y, inputs.settings);
-  brutto *= 1 - sc.abschlag / 100;
+// --- Renten --------------------------------------------------------------------
+
+export type Pension = {
+  /** Index der Person. */
+  who: number;
+  source: "drv" | "fund";
+  startAge: number;
+  /** Beginn in Jahren ab heute. */
+  startYear: number;
+  points: number;
+  /** Zu- oder Abschlag für späteren oder früheren Beginn, 1 = keiner. */
+  factor: number;
+  /** Monatsrente zu Beginn in heutiger Kaufkraft, vor und nach Abzügen. */
+  gross: number;
+  net: number;
+  /** Entwicklung der Kaufkraft je Jahr, 1 = bleibt gleich. */
+  trend: number;
+};
+
+function statePension(p: Person, who: number, i: Inputs): Pension {
+  const o = i.official;
+  const early = p.kind === "drv" && insuredAtRetirement(p, i.years) >= MIN_INSURED;
+  const startAge = Math.max(p.age + i.years, early ? EARLIEST_AGE : REGULAR_AGE);
+  let points = p.points + childPoints(p, o);
+  if (p.kind === "drv") for (let y = 0; y < i.years; y++) points += pointsPerYear(salaryInYear(p, y), o);
+  // Früher: 0,3 % Abschlag je Monat. Später: 0,5 % Zuschlag, aber nur für die Zeit ab heute. Wer schon
+  // über 67 ist, bezieht die Rente vermutlich längst.
+  const early12 = Math.max(0, REGULAR_AGE - startAge) * 12;
+  const late12 = Math.max(0, startAge - Math.max(REGULAR_AGE, p.age)) * 12;
+  const factor = 1 - 0.003 * Math.min(early12, 48) + 0.005 * late12;
+  const gross = points * factor * o.rentenwert * (1 - i.market.cut / 100);
   return {
-    startAge: Math.max(f.start, p.age + inputs.years),
-    entgeltpunkte: 0,
-    zugangsfaktor: 1,
-    brutto,
-    netto: brutto * (1 - f.deduction / 100),
+    who,
+    source: "drv",
+    startAge,
+    startYear: startAge - p.age,
+    points,
+    factor,
+    gross,
+    net: gross * (1 - i.deduction / 100),
+    trend: 1,
   };
 }
 
-export function pensions(inputs: Inputs, sc: Scenario) {
-  return activePersons(inputs).flatMap((p) => {
-    const own = { person: p, ...pensionFor(p, inputs, sc) };
-    return p.fund ? [own, { person: p, ...fundPension(p, inputs, sc) }] : [own];
+/** Das Versorgungswerk erhöht um einen festen Satz. Steigen die Preise stärker, sinkt die Kaufkraft. */
+function fundPension(p: Person, who: number, i: Inputs): Pension {
+  const startAge = Math.max(p.fund.start, p.age + i.years);
+  const startYear = startAge - p.age;
+  const trend = (1 + i.market.fundGrowth / 100) / (1 + i.market.inflation / 100);
+  let gross = p.fund.earned * Math.pow(trend, startYear);
+  // Beiträge fließen übers Jahr verteilt, im Mittel zur Jahresmitte.
+  for (let y = 0; y < i.years; y++) gross += fundGain(p, y, i.official) * Math.pow(trend, startYear - y - 0.5);
+  return {
+    who,
+    source: "fund",
+    startAge,
+    startYear,
+    points: 0,
+    factor: 1,
+    gross,
+    net: gross * (1 - p.fund.deduction / 100),
+    trend,
+  };
+}
+
+/**
+ * Anspruch auf die gesetzliche Rente gibt es ab 5 Beitragsjahren (§ 50 SGB VI). Wer dort nicht mehr einzahlt
+ * und keine alten Punkte hat, kommt nur mit mindestens zwei Kindern darauf (je 3 Jahre).
+ */
+export const hasClaim = (p: Person) => p.kind === "drv" || p.points > 0 || p.children * 3 >= 5;
+
+/** Alle Renten des Haushalts. */
+export function pensions(i: Inputs): Pension[] {
+  return i.persons.flatMap((p, who) => {
+    const list: Pension[] = [];
+    if (p.kind === "fund") list.push(fundPension(p, who, i));
+    if (hasClaim(p)) list.push(statePension(p, who, i));
+    return list;
   });
 }
 
-// --- 5) Entnahmephase -----------------------------------------------------
+const pensionInYear = (x: Pension, y: number) => (y >= x.startYear ? x.net * Math.pow(x.trend, y - x.startYear) : 0);
 
-export type Withdrawal = {
-  end: number;
-  depletedMonth: number | null;
-  depletedAge: number | null;
-  path: { month: number; value: number }[];
+// --- Bedarf --------------------------------------------------------------------
+
+export const wishInYear = (i: Inputs, y: number) => i.wish * (i.change && y >= i.change.year ? i.change.factor : 1);
+
+/** Beitrag einer freiwillig versicherten Person im Monat, abhängig von ihren Einnahmen. */
+export function healthFee(income: number, i: Inputs): number {
+  const o = i.official;
+  const rate = i.persons.some((p) => p.children > 0) ? o.kvParent : o.kvChildless;
+  return (Math.min(o.kvMax, Math.max(o.kvMin, income)) * rate) / 100;
+}
+
+/**
+ * Wer zahlt im Jahr y selbst für die Krankenversicherung? Alle im Ruhestand, deren Hauptrente noch nicht
+ * begonnen hat. Danach steckt der Beitrag in den Abzügen von der Rente.
+ */
+export const selfInsured = (i: Inputs, list: Pension[], y: number) =>
+  i.persons.filter((p, who) => {
+    const main = list.find((x) => x.who === who && x.source === p.kind);
+    return !main || y < main.startYear;
+  }).length;
+
+// --- Der Plan im mittleren Verlauf ---------------------------------------------
+
+export type PlanYear = {
+  /** Alter von Person 1 zu Beginn des Jahres. */
+  age: number;
+  /** Alles je Monat in heutiger Kaufkraft. */
+  wish: number;
+  health: number;
+  pensions: number[];
+  other: number;
+  need: number;
 };
 
-export function withdraw(
-  start: number,
-  inputs: Inputs,
-  sc: Scenario,
-  opts: { annualReturns?: number[]; collectPath?: boolean } = {},
-): Withdrawal {
-  const months = Math.max(0, Math.round(inputs.duration * 12));
-  const fixedReal = Math.pow((1 + sc.wRet / 100) / (1 + sc.infl / 100), 1 / 12) - 1;
-  const list = pensions(inputs, sc);
-  const persons = activePersons(inputs);
-  const startAges = list.map((x) => x.startAge);
-  const path: { month: number; value: number }[] = [];
+export type Plan = {
+  pensions: Pension[];
+  /** Kapital zum Ruhestand nach der Steuer aufs Umschichten, heutige Kaufkraft. */
+  capital: number;
+  /** Steuer beim Umschichten von Aktien in Sicheres, heutige Kaufkraft. */
+  shiftTax: number;
+  /** Alle Steuern auf Kursgewinne im Ruhestand, heutige Kaufkraft. */
+  laterTax: number;
+  years: PlanYear[];
+  /** Vermögen zu Beginn jedes Jahres von heute bis zum Schluss, heutige Kaufkraft. */
+  path: number[];
+  /** Alter von Person 1, wenn das Geld weg ist. null = es reicht. */
+  emptyAge: number | null;
+};
 
-  let cap = start;
-  let depletedMonth: number | null = null;
+/** Endwert von zwölf Monatsraten zu 1 €, wenn das Geld im Jahr um den Faktor v wächst. */
+export const twelve = (v: number) => {
+  const m = Math.pow(v, 1 / 12) - 1;
+  return Math.abs(m) < 1e-12 ? 12 : (v - 1) / m;
+};
 
-  // Variante B: anteilige Besteuerung der Entnahmen
-  const useB = inputs.kest && inputs.taxMode === "B";
-  let contribLeft = 0;
-  if (useB) contribLeft = Math.max(0, start * contributionShareCache);
-  let allowanceLeft = inputs.settings.sparerpauschbetrag * persons.length;
+export function plan(i: Inputs, o: Options = {}): Plan {
+  const { before, after, shift } = i.market;
+  const infl = 1 + i.market.inflation / 100;
+  const count = i.persons.length;
+  const rate = taxRate(i);
+  const list = pensions(i);
 
-  for (let m = 0; m < months; m++) {
-    if (useB && m > 0 && m % 12 === 0)
-      allowanceLeft = inputs.settings.sparerpauschbetrag * persons.length;
-    const mr = opts.annualReturns
-      ? Math.pow((1 + (opts.annualReturns[Math.floor(m / 12)] ?? 0) / 100) / (1 + sc.infl / 100), 1 / 12) -
-        1
-      : fixedReal;
-    const gift = m % 12 === 0 ? giftInYear(inputs, inputs.years + m / 12) : 0;
+  // Ansparen: in Euro des jeweiligen Jahres. "paid" ist der Teil, auf den keine Steuer mehr anfällt:
+  // alles Eingezahlte und jedes Jahr so viel Gewinn, wie der Freibetrag abdeckt.
+  let cap = capitalToday(i);
+  let paid = cap;
+  const path = [cap];
+  const grow = 1 + (before.ret - i.ter) / 100;
+  const sum12 = twelve(grow);
+  const freeGain = (ALLOWANCE * count) / before.taxable;
+  for (let y = 0; y < i.years; y++) {
+    const gift = giftInYear(i, y) * Math.pow(infl, y);
+    const pay = payIn(i, y, o);
+    cap = (cap + gift) * grow + pay * sum12;
+    paid += gift + pay * 12;
+    paid += Math.min(freeGain, Math.max(0, cap - paid));
+    path.push(cap / Math.pow(infl, y + 1));
+  }
+
+  // Zum Ruhestand wird der Aktienanteil gesenkt. Auf die Gewinne im verkauften Teil fällt Steuer an.
+  const shiftTaxThen = shift * Math.max(0, cap - paid) * before.taxable * rate;
+  paid = paid * (1 - shift) + shift * cap - shiftTaxThen;
+  cap -= shiftTaxThen;
+  const today = Math.pow(infl, i.years);
+  cap /= today;
+  paid /= today;
+  path[i.years] = cap;
+  const capital = cap;
+
+  // Entnehmen: ab hier alles in heutiger Kaufkraft.
+  const v = (1 + (after.ret - i.ter) / 100) / infl;
+  const half = Math.sqrt(v);
+  const h = twelve(v);
+  const years: PlanYear[] = [];
+  let emptyAge: number | null = null;
+  let laterTax = 0;
+  for (let k = 0; k < i.duration; k++) {
+    const y = i.years + k;
+    const age = i.persons[0]!.age + y;
+    const wish = wishInYear(i, y);
+    const own = list.map((x) => pensionInYear(x, y));
+    const income = own.reduce((a, b) => a + b, 0) + i.other;
+    const gift = giftInYear(i, y);
     if (gift > 0) {
-      // Aufgebraucht bleibt aufgebraucht, aber Schulden werden nicht verrechnet.
       cap = Math.max(0, cap) + gift;
-      if (useB) contribLeft += gift;
-    }
-    let income = inputs.otherIncome;
-    list.forEach((x, idx) => {
-      const ageNow = x.person.age + inputs.years + m / 12;
-      if (ageNow >= (startAges[idx] ?? 0) - 1e-9) income += x.netto;
-    });
-    const need = Math.max(0, inputs.wish - income);
-    cap = cap * (1 + mr) - need;
-
-    if (useB && need > 0 && cap > 0) {
-      const total = cap + need;
-      const gainShare = total > 0 ? Math.max(0, (total - contribLeft) / total) : 0;
-      let taxable = need * gainShare * (inputs.teilfreistellung ? 0.7 : 1);
-      const used = Math.min(allowanceLeft, taxable);
-      allowanceLeft -= used;
-      taxable -= used;
-      const tax = taxable * taxRate(inputs.kirchensteuer);
-      cap -= tax;
-      contribLeft = Math.max(0, contribLeft - need * (1 - gainShare));
+      paid = Math.max(0, paid) + gift;
     }
 
-    if (cap < 0 && depletedMonth === null) depletedMonth = m + 1;
-    if (opts.collectPath !== false) path.push({ month: m + 1, value: Math.max(cap, 0) });
+    // Verkauft wird übers Jahr verteilt, der Gewinnanteil gilt zur Jahresmitte.
+    const middle = Math.max(0, cap) * half;
+    const share = middle > 0 ? Math.max(0, 1 - paid / (middle * Math.sqrt(infl))) : 0;
+    const open = i.health ? selfInsured(i, list, y) : 0;
+    let health = 0;
+    if (open > 0) {
+      if (i.health!.amount !== null) health = open * i.health!.amount;
+      // Der Beitrag hängt am verkauften Gewinn und der Verkauf am Beitrag: ein paar Runden genügen.
+      else
+        for (let r = 0; r < 6; r++) {
+          const sold = Math.max(0, wish + health - income);
+          health = open * healthFee((sold * share * after.taxable + i.other) / count, i);
+        }
+    }
+    const need = Math.max(0, wish + health - income);
+    years.push({ age, wish, health, pensions: own, other: i.other, need });
+
+    const free = (ALLOWANCE * count) / Math.pow(infl, y);
+    const tax = Math.max(0, need * 12 * share * after.taxable - free) * rate;
+    const before12 = cap;
+    cap = cap * v - need * h - tax * half;
+    paid = middle > 0 ? (paid * Math.max(0, 1 - (need * 12 + tax) / middle)) / infl : 0;
+    if (cap < 0) {
+      if (emptyAge === null) emptyAge = age + monthsLeft(before12, v, need + tax / 12) / 12;
+      cap = 0;
+      paid = 0;
+    } else laterTax += tax;
+    path.push(cap);
   }
-
-  const depletedAge =
-    depletedMonth === null ? null : inputs.p1.age + inputs.years + depletedMonth / 12;
-
-  return { end: cap, depletedMonth, depletedAge, path };
+  return { pensions: list, capital, shiftTax: shiftTaxThen / today, laterTax, years, path, emptyAge };
 }
 
-// Anteil der Einzahlungen am Startkapital der Entnahmephase (für Variante B).
-let contributionShareCache = 0;
-export function setContributionShare(share: number) {
-  contributionShareCache = Math.min(1, Math.max(0, share));
-}
-
-// --- 6)/7) Bisektionen ----------------------------------------------------
-
-export function requiredCapital(inputs: Inputs, sc: Scenario): number {
-  if (withdraw(0, inputs, sc, { collectPath: false }).depletedMonth === null) return 0;
-  let lo = 0;
-  let hi = 100000;
-  for (let i = 0; i < 60 && withdraw(hi, inputs, sc, { collectPath: false }).depletedMonth !== null; i++) hi *= 2;
-  for (let i = 0; i < 80; i++) {
-    const mid = (lo + hi) / 2;
-    if (withdraw(mid, inputs, sc, { collectPath: false }).depletedMonth !== null) lo = mid;
-    else hi = mid;
+/** Volle Monate, bis ein Kapital bei monatlicher Entnahme aufgebraucht ist (höchstens 12). */
+function monthsLeft(cap: number, v: number, out: number): number {
+  const m = Math.pow(v, 1 / 12);
+  let c = cap;
+  for (let k = 0; k < 12; k++) {
+    c = c * m - out;
+    if (c < 0) return k;
   }
-  return (lo + hi) / 2;
+  return 12;
 }
 
-export const MAX_EXTRA_RATE = 20000;
-
-export function requiredExtraRate(inputs: Inputs, sc: Scenario, needed: number): number | null {
-  if (accumulate(inputs, sc).real >= needed) return 0;
-  if (inputs.years <= 0) return null;
-  if (accumulate(inputs, sc, { extraRate: MAX_EXTRA_RATE }).real < needed) return null;
-  let lo = 0;
-  let hi = MAX_EXTRA_RATE;
-  for (let i = 0; i < 60; i++) {
-    const mid = (lo + hi) / 2;
-    if (accumulate(inputs, sc, { extraRate: mid }).real < needed) lo = mid;
-    else hi = mid;
-  }
-  return (lo + hi) / 2;
-}
-
-// --- Gesamtergebnis je Szenario ------------------------------------------
-
-export type Result = {
-  scenario: Scenario;
-  acc: Accumulation;
-  pensionNet: number;
-  gap: number;
-  needed: number;
-  coverage: number;
-  extraRate: number | null;
-  surplus: number;
-  wd: Withdrawal;
-  depletedAge: number | null;
-  moneyLastsAge: number;
-  pensionList: ReturnType<typeof pensions>;
-};
-
-export function computeScenario(inputs: Inputs, sc: Scenario): Result {
-  const acc = accumulate(inputs, sc);
-  setContributionShare(acc.real > 0 ? Math.min(1, acc.realContributions / acc.real) : 0);
-  const list = pensions(inputs, sc);
-  const pensionNet = list.reduce((a, x) => a + x.netto, 0);
-  const gap = Math.max(0, inputs.wish - inputs.otherIncome - pensionNet);
-  const needed = requiredCapital(inputs, sc);
-  const coverage = needed <= 0 ? 100 : (acc.real / needed) * 100;
-  const wd = withdraw(acc.real, inputs, sc);
-  const extraRate = coverage >= 100 ? 0 : requiredExtraRate(inputs, sc, needed);
-  return {
-    scenario: sc,
-    acc,
-    pensionNet,
-    gap,
-    needed,
-    coverage,
-    extraRate,
-    surplus: acc.real - needed,
-    wd,
-    depletedAge: wd.depletedAge,
-    moneyLastsAge:
-      wd.depletedAge ?? inputs.p1.age + inputs.years + Math.round(inputs.duration * 12) / 12,
-    pensionList: list,
-  };
-}
-
-export function computeAll(inputs: Inputs): Result[] {
-  return SCENARIOS.map((sc) => computeScenario(inputs, sc));
-}
+/** Bis zu welchem Alter von Person 1 reicht das Geld im mittleren Verlauf? */
+export const lastsUntil = (i: Inputs, p: Plan) => p.emptyAge ?? i.persons[0]!.age + i.years + i.duration;

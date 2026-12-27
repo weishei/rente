@@ -1,25 +1,23 @@
 {
-  "name": "rechner",
+  "name": "altersvorsorge-rechner",
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build",
-    "test": "tsx neu.test.ts"
+    "build": "tsc && vite build",
+    "test": "tsx tests/rechnung.test.ts"
   },
   "dependencies": {
-    "@tailwindcss/vite": "^4.2.1",
-    "@types/react": "^19.3.4",
-    "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^5.2.0",
-    "lucide-react": "^0.575.0",
-    "react": "^19.2.0",
-    "react-dom": "^19.2.0",
-    "recharts": "^2.15.4",
-    "tailwindcss": "^4.2.1",
-    "tsx": "^4.23.16",
-    "tw-animate-css": "^1.5.0",
-    "typescript": "^5.8.3",
-    "vite": "^7.3.8",
-    "vite-plugin-singlefile": "^2.3.4"
+    "@tailwindcss/vite": "4.2.1",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "5.2.0",
+    "lucide-react": "0.575.0",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "tailwindcss": "4.2.1",
+    "tsx": "4.23.16",
+    "typescript": "5.8.3",
+    "vite": "7.3.8",
+    "vite-plugin-singlefile": "2.3.4"
   }
 }

@@ -1,12 +1,20 @@
 # Altersvorsorge Rechner
 
-Beantwortet vier Fragen: Reicht mein Geld im Alter? Wie sicher ist das? Was hilft am meisten? Ab wann muss ich nicht mehr sparen?
+Reicht mein Geld im Ruhestand? Wie sicher ist das? Woher kommt das Monatsgeld? Ab wann muss ich nicht mehr sparen?
 
-Freiwillig einrechenbar: Partnerin oder Partner, Rente vom Versorgungswerk, Erbe, Zeit mit weniger Einkommen, Punkte für Kindererziehung.
+App öffnen: https://weishei.github.io/rente/
 
-- `index.html`: die fertige Seite, alles in einer Datei
-- `quellcode/`: Quellcode. Bauen mit `npm install && npm run build`, prüfen mit `npm test`
+- Allein oder zu zweit, mit gesetzlicher Rente oder Versorgungswerk
+- Freiwillig: Erbe, Elternzeit oder Teilzeit, Kinder, anderer Bedarf im Alter
+- Krankenversicherung bis zum Rentenbeginn und Steuern sind eingerechnet
 - Alle Eingaben bleiben im Browser des Geräts. Es wird nichts übertragen.
-- Amtliche Werte für 2026 und 2027 stehen in `quellcode/src/lib/pension.ts` und werden zum Jahreswechsel automatisch umgestellt. Der Rentenwert muss zum 1. Juli 2027 angepasst werden.
 
-Schätzung, keine Anlage- oder Rentenberatung. Schriften: Manrope und Bricolage Grotesque (SIL Open Font License).
+## Aufbau
+
+- `index.html`: die fertige App, alles in einer Datei
+- `quellcode/`: Quellcode. Bauen mit `npm install && npm run build`, prüfen mit `npm test`
+- `quellcode/src/lib/official.ts`: amtliche Werte für 2026 und 2027 mit Quellen. Sie schalten zum Jahreswechsel von selbst um. Der Rentenwert muss zum 1. Juli 2027 angepasst werden.
+- `quellcode/src/lib/market.ts`: Annahmen zu Börse, Preisen und Renten
+- `quellcode/tests/rechnung.test.ts`: unabhängige Gegenrechnung, Monat für Monat
+
+Schätzung, keine Anlage-, Steuer- oder Rentenberatung. Schriften: Red Hat Display und Red Hat Text (SIL Open Font License).

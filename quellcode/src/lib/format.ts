@@ -47,3 +47,9 @@ export function cursorAfterFormat(formatted: string, significant: number) {
   }
   return formatted.length;
 }
+
+/** 1.284.000 -> "1,28 Mio. €", kleinere Beträge auf Tausender gerundet. */
+export function eurShort(v: number): string {
+  if (Math.abs(v) >= 995000) return `${nf(v / 1e6, 2)} Mio. €`;
+  return eur(Math.round(v / 1000) * 1000);
+}
