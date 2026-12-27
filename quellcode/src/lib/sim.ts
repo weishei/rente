@@ -258,19 +258,19 @@ export function levers(inputs: Inputs, sc: Scenario): Lever[] {
   if (inputs.duration > 2)
     list.push({
       key: "work",
-      label: "2 Jahre länger arbeiten",
+      label: "+2 Jahre",
       inputs: { ...inputs, years: inputs.years + 2, duration: inputs.duration - 2 },
     });
   if (inputs.years > 0)
     list.push({
       key: "save",
-      label: "200 € mehr sparen",
+      label: "+200 €",
       inputs: { ...inputs, p1: { ...inputs.p1, rate: inputs.p1.rate + 200 } },
     });
   if (inputs.wish > cut)
     list.push({
       key: "spend",
-      label: `${cut.toLocaleString("de-DE")} € weniger ausgeben`,
+      label: `−${cut.toLocaleString("de-DE")} €`,
       inputs: { ...inputs, wish: inputs.wish - cut },
     });
   return list

@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { Minus, Moon, Plus, RotateCcw, Sun } from "lucide-react";
+import { Moon, RotateCcw, Sun } from "lucide-react";
 import { SCENARIOS, computeAll, childPoints, insuredToday, officialValues, outdated, type Inputs, type Person, type Settings } from "@/lib/pension";
 import { coastAge, extraRateForTarget, levers, simulate } from "@/lib/sim";
 import { coastText, hints, level, pct, phases, verdict } from "@/lib/verdict";
@@ -7,12 +7,13 @@ import { CORE, CORE2, DEFAULT_STATE, inheritIssue, load, loadDark, pauseIssue, p
 import { eur, nf } from "@/lib/format";
 import { InfoProvider, InfoTip } from "@/components/Info";
 import { NumberField } from "@/components/NumberField";
-import { Card, Fold, SliderField, Toggle, toneBox, toneText } from "@/components/ui";
+import { Card, Fold, FoldGroup, SafetyMeter, SliderField, StepperRow, Toggle, toneBox, toneText } from "@/components/ui";
 import { ScenarioDetails } from "@/components/ScenarioDetails";
 import { SafetyExplained, SafetyPanel } from "@/components/SafetyPanel";
 import { CapitalChart } from "@/components/CapitalChart";
 
 const REAL = SCENARIOS[1]!;
+type Trial = { rate: number; retireAge: number; wish: number };
 
 /** Ist das Erbe eingeschaltet, zählt es in jeder Zahl mit. "without" ist nur der Vergleichswert. */
 function evaluate(inputs: Inputs) {
@@ -205,7 +206,9 @@ export default function App() {
   const [s, setS] = useState<State>(load);
   const [dark, setDark] = useState(loadDark);
   const [askReset, setAskReset] = useState(false);
-  const [before, setBefore] = useState<number | null>(null);
+  /** Werte vor dem Ausprobieren, damit man zurückkann. */
+  const [before, setBefore] = useState<Trial | null>(null);
+  const order = useRef<string[]>(["work", "save", "spend"]);
   const [showBar, setShowBar] = useState(false);
   const top = useRef<HTMLElement>(null);
 
@@ -224,7 +227,7 @@ export default function App() {
 
   const set = (p: Partial<State>) => setS((x) => ({ ...x, ...p }));
   const person = (k: "p1" | "p2") => (p: Partial<Person>) => {
-    if (k === "p1" && p.rate !== undefined) setBefore(null);
+    if (k === "p1") setBefore(null);
     setS((x) => ({ ...x, [k]: { ...x[k], ...p } }));
   };
   const extra = (k: "x1" | "x2") => (v: Partial<Extra>) => setS((x) => ({ ...x, [k]: { ...x[k], ...v } }));
@@ -242,10 +245,19 @@ export default function App() {
   const open = core.filter((f) => !s.edited.includes(f)).length;
   const example = open === core.length ? "Beispielzahlen" : open > 0 ? "Teils Beispielzahlen" : null;
 
-  const stepRate = (delta: number) => {
-    if (before === null) setBefore(s.p1.rate);
-    setS((x) => ({ ...x, p1: { ...x.p1, rate: Math.max(0, x.p1.rate + delta) } }));
+  const now: Trial = { rate: s.p1.rate, retireAge: s.retireAge, wish: s.wish };
+  const apply = (t: Trial) =>
+    setS((x) => ({ ...x, retireAge: t.retireAge, wish: t.wish, p1: { ...x.p1, rate: t.rate } }));
+  const attempt = (p: Partial<Trial>) => {
+    if (before === null) setBefore(now);
+    apply({ ...now, ...p });
   };
+  const changed = before !== null && (before.rate !== now.rate || before.retireAge !== now.retireAge || before.wish !== now.wish);
+  // Wichtigster Hebel zuerst. Beim Ausprobieren bleibt die Reihenfolge stehen, damit nichts unter dem Finger springt.
+  if (!before && e && !issue) {
+    const keys = e.levers.map((x) => x.key);
+    order.current = [...keys, ...["work", "save", "spend"].filter((k) => !keys.includes(k))];
+  }
   const ok = !issue && e;
   const box = ok ? toneBox[e.v.tone] : "border-border bg-card";
 
@@ -321,6 +333,7 @@ export default function App() {
                       {e.l.word}: {pct(e.success)} von 100
                     </span>
                   </div>
+                  <SafetyMeter value={e.success} tone={e.l.tone} />
                   <div className="flex min-h-12 items-center justify-between gap-2 border-t border-current/15">
                     <span className="flex items-center text-base">
                       Sparen beenden
@@ -352,68 +365,52 @@ export default function App() {
             )}
           </section>
 
-          {ok && e.levers.length > 0 && (
-            <Card>
-              <h2 className="text-lg font-extrabold">{e.l.tone === "good" ? "Was würde noch mehr bringen?" : "Was hilft am meisten?"}</h2>
-              {e.levers.some((x) => pct(x.success) > pct(e.success)) ? (
-              <>
-              <p className="text-sm text-muted-foreground">So viele von 100 Verläufen klappen dann</p>
-              <ul className="mt-1 divide-y divide-border">
-                {e.levers.map((x) => (
-                  <li key={x.key} className="flex min-h-11 items-center justify-between gap-3 text-base">
-                    <span>{x.label}</span>
-                    <span className="whitespace-nowrap font-bold tabular-nums">
-                      {pct(e.success)} <span aria-label="auf">→</span> <span className={toneText[level(x.success).tone]}>{pct(x.success)}</span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              </>
-              ) : (
-                <p className="mt-1 text-base">
-                  {e.l.tone === "good"
-                    ? "Du bist schon so gut aufgestellt, dass kleine Schritte nichts mehr ändern."
-                    : "2 Jahre länger arbeiten, 200 € mehr sparen oder etwas weniger ausgeben: Einzeln ändert hier nichts davon das Ergebnis."}
-                </p>
-              )}
-              {e.extra !== 0 && e.inputs.years > 0 && (
-                <p className="mt-1 border-t border-border pt-3 text-base">
-                  {e.extra === null ? (
-                    "Nur mit mehr Sparen wird die Planung nicht mehr solide."
-                  ) : (
-                    <>
-                      Solide wird es mit <strong>{eur(e.extra)} mehr</strong> im Monat.
-                    </>
-                  )}
-                </p>
-              )}
-            </Card>
-          )}
-
           <Card>
-            <h2 className="text-lg font-extrabold">Ausprobieren: {s.partner ? "deine Sparrate" : "Sparrate"}</h2>
-            <div className="mt-2 flex items-center justify-between">
-              <button type="button" aria-label="50 € weniger sparen" onClick={() => stepRate(-50)} className="grid h-13 w-16 place-items-center rounded-xl border border-primary text-primary">
-                <Minus className="h-6 w-6" />
-              </button>
-              <span className="text-2xl font-bold tabular-nums" aria-live="polite">
-                {eur(s.p1.rate)}
-              </span>
-              <button type="button" aria-label="50 € mehr sparen" onClick={() => stepRate(50)} className="grid h-13 w-16 place-items-center rounded-xl border border-primary text-primary">
-                <Plus className="h-6 w-6" />
-              </button>
+            <h2 className="text-lg font-extrabold">{ok && e.l.tone === "good" ? "Was würde noch mehr bringen?" : "Was hilft am meisten?"}</h2>
+            <p className="text-sm text-muted-foreground">So viele von 100 Verläufen klappen dann</p>
+            <div className="mt-1 divide-y divide-border">
+              {order.current.map((k) => {
+                const x = ok ? e.levers.find((l) => l.key === k) : undefined;
+                const effect = x && ok && (
+                  <span className="whitespace-nowrap tabular-nums">
+                    {x.label}: {pct(e.success)} <span aria-label="auf">→</span>{" "}
+                    <strong className={toneText[level(x.success).tone]}>{pct(x.success)}</strong>
+                  </span>
+                );
+                if (k === "work")
+                  return (
+                    <StepperRow key={k} label="Ruhestand mit" unit="Jahre" step={1} value={s.retireAge} min={Math.max(30, s.p1.age)} max={Math.max(30, Math.min(80, s.endAge - 1))} effect={effect} onChange={(v) => attempt({ retireAge: v })} />
+                  );
+                if (k === "save")
+                  return (
+                    <StepperRow key={k} label={s.partner ? "Deine Sparrate" : "Sparrate"} unit="€" step={50} value={s.p1.rate} min={0} max={20000} effect={effect} onChange={(v) => attempt({ rate: v })} />
+                  );
+                return (
+                  <StepperRow key={k} label={s.partner ? "Ihr braucht" : "Du brauchst"} unit="€" step={100} value={s.wish} min={100} max={50000} effect={effect} onChange={(v) => attempt({ wish: v })} />
+                );
+              })}
             </div>
-            {before !== null && before !== s.p1.rate && (
+            {ok && e.extra !== 0 && e.inputs.years > 0 && (
+              <p className="border-t border-border pt-3 text-base">
+                {e.extra === null ? (
+                  "Nur mit mehr Sparen wird die Planung nicht mehr solide."
+                ) : (
+                  <>
+                    Solide wird es mit <strong>{eur(e.extra)} mehr</strong> im Monat.
+                  </>
+                )}
+              </p>
+            )}
+            {changed && before && (
               <button
                 type="button"
-                className="mt-2 h-11 w-full text-base font-semibold text-primary"
+                className="mt-2 min-h-11 w-full rounded-xl border border-border px-3 py-2 text-base font-semibold text-primary"
                 onClick={() => {
-                  const v = before;
+                  apply(before);
                   setBefore(null);
-                  setS((x) => ({ ...x, p1: { ...x.p1, rate: v } }));
                 }}
               >
-                Zurück auf {eur(before)}
+                Zurück zu meinen Werten
               </button>
             )}
           </Card>
@@ -432,8 +429,8 @@ export default function App() {
             <h2 className="mb-3 text-lg font-extrabold">{s.partner ? "Person 1" : "Meine Zahlen"}</h2>
             <div className="grid gap-3 sm:grid-cols-2">
               <PersonCore s={s} k="p1" patch={person("p1")} done={done} />
-              <NumberField label="Ruhestand mit" suffix="Jahren" value={s.retireAge} onChange={(v) => set({ retireAge: v })} info={info.retire} onDone={() => done("p1.retire")} example={!s.edited.includes("p1.retire")} />
-              <NumberField label={s.partner ? "Wunsch-Einkommen für beide" : "Wunsch-Einkommen im Ruhestand"} suffix="€ / Monat" value={s.wish} onChange={(v) => set({ wish: v })} info={info.wish} onDone={() => done("p1.wish")} example={!s.edited.includes("p1.wish")} />
+              <NumberField label="Ruhestand mit" suffix="Jahren" value={s.retireAge} onChange={(v) => { setBefore(null); set({ retireAge: v }); }} info={info.retire} onDone={() => done("p1.retire")} example={!s.edited.includes("p1.retire")} />
+              <NumberField label={s.partner ? "Wunsch-Einkommen für beide" : "Wunsch-Einkommen im Ruhestand"} suffix="€ / Monat" value={s.wish} onChange={(v) => { setBefore(null); set({ wish: v }); }} info={info.wish} onDone={() => done("p1.wish")} example={!s.edited.includes("p1.wish")} />
             </div>
             {ok && hints(e.inputs).map((h) => (
               <p key={h} className="mt-3 rounded-xl bg-mid-soft px-3 py-2 text-sm">
@@ -442,10 +439,11 @@ export default function App() {
             ))}
           </Card>
 
-          <PartnerCard s={s} set={set} patch={person("p2")} done={done} />
+          <PartnerCard s={s} set={(p) => { setBefore(null); set(p); }} patch={person("p2")} done={done} />
 
           <InheritCard s={s} set={set} />
 
+          <FoldGroup>
           <Fold title="Weitere Angaben">
             <div className="grid gap-3 sm:grid-cols-2">
               <NumberField label="Geld soll reichen bis" suffix="Jahre" value={s.endAge} onChange={(v) => set({ endAge: v })} info="Bis zu diesem Alter soll das Geld reichen. Plane lieber großzügig: Viele leben länger als der Durchschnitt." />
@@ -502,12 +500,14 @@ export default function App() {
               </button>
             )}
           </Fold>
+          </FoldGroup>
 
           {outdated() && <p className="rounded-2xl bg-mid-soft px-4 py-3 text-base">{outdated()}</p>}
 
           {ok && (
             <>
               <h2 className="mt-3 text-lg font-extrabold">Genauer hinsehen</h2>
+              <FoldGroup>
               <Fold title="So sicher ist das" note={`${pct(e.success)} von 100`} noteTone={level(e.success).tone}>
                 <SafetyPanel inputs={e.inputs} setSdAcc={(v) => set({ mcSdAcc: v })} setSdWd={(v) => set({ mcSdWd: v })} />
               </Fold>
@@ -522,6 +522,7 @@ export default function App() {
               <Fold title="Vermögensverlauf">
                 <CapitalChart inputs={e.inputs} results={e.results} />
               </Fold>
+              </FoldGroup>
             </>
           )}
         </div>
