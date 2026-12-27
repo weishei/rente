@@ -11,7 +11,7 @@ import { toneText } from "./ui";
 export const LEVELS = [
   { range: "unter 60", word: "Riskant", text: "Eher Glückssache. Hier solltest du etwas ändern.", tone: "bad" },
   { range: "60 bis 84", word: "Knapp", text: "Klappt oft, aber schwache Jahre können es kippen.", tone: "mid" },
-  { range: "85 bis 95", word: "Solide", text: "Hält auch viele schlechte Verläufe aus.", tone: "good" },
+  { range: "85 bis 95", word: "Solide", text: "Hält auch viele schlechte Börsenjahre aus.", tone: "good" },
   { range: "über 95", word: "Sehr sicher", text: "Mehr sparen bringt kaum noch Sicherheit.", tone: "good" },
 ] as const;
 
@@ -19,8 +19,8 @@ export function SafetyExplained() {
   return (
     <>
       <p>
-        Die Börse schwankt. Der Rechner spielt deshalb 2.000 mögliche Verläufe durch und zählt, wie oft das Geld bis zum
-        Schluss reicht. „35 von 100“ heißt: In 35 % der Verläufe klappt es.
+        Die Börse schwankt. Der Rechner spielt deshalb 2.000 mögliche Entwicklungen durch und zählt, wie oft das Geld bis
+        zum Schluss reicht. „35 von 100“ heißt: In 35 von 100 Fällen reicht es, in 65 nicht.
       </p>
       <LevelList />
     </>
@@ -87,7 +87,7 @@ export function SafetyPanel({ inputs, setSdAcc, setSdWd }: { inputs: Inputs; set
   return (
     <>
       <p className="text-base">
-        In <strong>{pct(success)} von 100</strong> Verläufen reicht das Geld bis {end.age}. Das Ergebnis rechnet sich bei
+        In <strong>{pct(success)} von 100</strong> Fällen reicht das Geld bis {end.age}. Das Ergebnis rechnet sich bei
         jeder Änderung von selbst neu.
       </p>
       <LevelList />
@@ -104,7 +104,7 @@ export function SafetyPanel({ inputs, setSdAcc, setSdWd }: { inputs: Inputs; set
         </ResponsiveContainer>
       </div>
       <p className="mt-1 text-sm text-muted-foreground">
-        Linie: mittlerer Verlauf. Fläche: 80 von 100 Verläufen liegen darin. Gestrichelt: Ruhestandsbeginn. Heutige
+        Linie: mittlerer Verlauf. Fläche: 80 von 100 Fällen liegen darin. Gestrichelt: Ruhestandsbeginn. Heutige
         Kaufkraft.
       </p>
       <div className="mt-4 grid gap-3">

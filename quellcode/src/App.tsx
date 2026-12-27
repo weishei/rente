@@ -1,13 +1,13 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { Moon, RotateCcw, Sun } from "lucide-react";
+import { ChevronRight, Moon, RotateCcw, Sun } from "lucide-react";
 import { SCENARIOS, computeAll, childPoints, insuredToday, officialValues, outdated, type Inputs, type Person, type Settings } from "@/lib/pension";
 import { coastAge, extraRateForTarget, levers, simulate } from "@/lib/sim";
 import { coastText, hints, level, pct, phases, verdict } from "@/lib/verdict";
-import { CORE, CORE2, DEFAULT_STATE, fundIssue, inheritIssue, load, loadDark, pauseIssue, problem, save, saveDark, settingsOf, toInputs, type Extra, type State } from "@/lib/state";
+import { DEFAULT_STATE, fundGrowth, fundIssue, inheritIssue, load, loadDark, pauseIssue, openCount, partnerName, problem, save, saveDark, settingsOf, toInputs, type Extra, type State } from "@/lib/state";
 import { eur, nf } from "@/lib/format";
 import { InfoProvider, InfoTip } from "@/components/Info";
 import { NumberField } from "@/components/NumberField";
-import { Card, Fold, FoldGroup, SafetyMeter, SliderField, StepperRow, Toggle, toneBar, toneText } from "@/components/ui";
+import { Card, Fold, FoldGroup, SafetyMeter, SliderField, StepperRow, TextField, Toggle, toneBar, toneText } from "@/components/ui";
 import { ScenarioDetails } from "@/components/ScenarioDetails";
 import { SafetyExplained, SafetyPanel } from "@/components/SafetyPanel";
 import { CapitalChart } from "@/components/CapitalChart";
@@ -46,12 +46,13 @@ const info = {
   gain: "Der Teil deines Kapitals, der Kursgewinn ist. Er wird später versteuert. Steht in deinem Depot.",
   insured: "Ab 35 Versicherungsjahren kannst du die Rente schon ab 63 bekommen, mit Abschlag. Es zählen nicht nur Beitragsjahre, sondern auch Schule und Studium ab 17 (bis zu 8 Jahre) und Kindererziehung. Leer heißt: Der Rechner zählt jedes Jahr ab deinem 17. Geburtstag. Hattest du Lücken, trag die Zahl aus deinem Versicherungsverlauf ein, den es kostenlos bei der Deutschen Rentenversicherung gibt. Jahre bis zum Ruhestand zählt der Rechner selbst dazu. Jahre ganz ohne Gehalt zählen nur mit, wenn du Kindererziehung angegeben hast.",
   growth: "Um wie viel Prozent du deine Sparrate jedes Jahr erhöhst.",
-  salaryAfter: "Nur wichtig für „Sparen beenden“: das Bruttojahresgehalt ab dem Zeitpunkt, ab dem nichts mehr gespart wird, zum Beispiel bei Teilzeit. Leer heißt: Das Gehalt bleibt gleich.",
+  salaryAfter: "Nur wichtig für „So lange sparen“: das Bruttojahresgehalt ab dem Zeitpunkt, ab dem nichts mehr gespart wird, zum Beispiel bei Teilzeit. Leer heißt: Das Gehalt bleibt gleich.",
 };
 
 /** Versorgungswerk statt gesetzlicher Rente, z. B. bei Anwältinnen, Ärzten oder Architekten. */
 function FundFields({ x, set }: { x: Extra; set: (v: Partial<Extra>) => void }) {
   const issue = fundIssue(x);
+  const growth = fundGrowth(x);
   return (
     <div className="grid gap-2 sm:col-span-2">
       <Toggle
@@ -62,8 +63,21 @@ function FundFields({ x, set }: { x: Extra; set: (v: Partial<Extra>) => void }) 
       />
       {x.fundOn && (
         <div className="grid gap-3 rounded-xl bg-secondary p-3">
-          <NumberField label="Bisher erreichte Rente" suffix="€ / Monat" value={x.fundEarned} onChange={(v) => set({ fundEarned: v })} onClear={() => set({ fundEarned: null })} info="Die Monatsrente (brutto), die schon sicher wäre, wenn ab heute nichts mehr eingezahlt würde. Sie steht in der jährlichen Mitteilung des Versorgungswerks, oft als Anwartschaft. Steht dort ein Jahresbetrag, teile ihn durch 12." />
-          <NumberField label="Zuwachs pro Arbeitsjahr" suffix="€ / Monat" dec={2} value={x.fundPerYear} onChange={(v) => set({ fundPerYear: v })} onClear={() => set({ fundPerYear: null })} info="Um wie viel die Monatsrente mit jedem weiteren Arbeitsjahr steigt. Am einfachsten: die erreichte Rente aus zwei aufeinanderfolgenden Mitteilungen voneinander abziehen. Nimm nicht die Hochrechnung bis 67, sonst wird bei frühem Ruhestand zu viel gerechnet." />
+          <NumberField required label="Rente laut letzter Mitteilung" suffix="€ / Monat" dec={2} value={x.fundEarned} onChange={(v) => set({ fundEarned: v })} onClear={() => set({ fundEarned: null })} info="Das Versorgungswerk schickt jedes Jahr eine Mitteilung. Gemeint ist die bisher erreichte Monatsrente (brutto), oft Anwartschaft genannt. Nicht die Hochrechnung bis 67, sonst wird bei frühem Ruhestand zu viel gerechnet. Steht dort ein Jahresbetrag, teile ihn durch 12." />
+          {x.fundDirect ? (
+            <NumberField required label="Zuwachs pro Arbeitsjahr" suffix="€ / Monat" dec={2} value={x.fundPerYear} onChange={(v) => set({ fundPerYear: v })} onClear={() => set({ fundPerYear: null })} info="Um wie viel die Monatsrente mit jedem weiteren vollen Arbeitsjahr steigt." />
+          ) : (
+            <NumberField required label="Rente laut Mitteilung davor" suffix="€ / Monat" dec={2} value={x.fundPrev} onChange={(v) => set({ fundPrev: v })} onClear={() => set({ fundPrev: null })} info="Dieselbe Zahl aus der Mitteilung vom Jahr davor. Aus dem Unterschied rechnet die App aus, wie viel jedes Arbeitsjahr bringt." />
+          )}
+          {!x.fundDirect && growth !== null && (
+            <p className="text-sm">
+              Jedes Arbeitsjahr bringt <strong>{nf(growth, growth % 1 ? 2 : 0)} €</strong> mehr Monatsrente. War das letzte Jahr
+              untypisch, etwa durch Elternzeit, trag den Wert lieber selbst ein.
+            </p>
+          )}
+          <button type="button" className="min-h-11 rounded-xl border border-border bg-card px-3 text-base font-semibold text-primary" onClick={() => set(x.fundDirect ? { fundDirect: false } : { fundDirect: true, fundPerYear: x.fundPerYear ?? growth })}>
+            {x.fundDirect ? "Aus zwei Mitteilungen ausrechnen" : "Zuwachs selbst eintragen"}
+          </button>
           <NumberField label="Rente beginnt mit" suffix="Jahren" value={x.fundStart} onChange={(v) => set({ fundStart: v })} info="Meist 67. Früher geht oft mit Abschlägen. Die rechnet die App nicht selbst aus, trag dann die gekürzten Beträge ein." />
           <SliderField label="Abzüge von dieser Rente" suffix="%" dec={0} min={0} max={50} step={1} value={x.fundDeduction} onChange={(v) => set({ fundDeduction: v })} info="Krankenkasse, Pflege und Steuern. Höher als bei der gesetzlichen Rente, weil gesetzlich Versicherte den Krankenkassenbeitrag hier allein tragen. 27 % sind eine grobe Annahme. Bei privater Krankenversicherung kann es ganz anders sein." />
           {issue && <p className="text-sm font-semibold text-mid">{issue}</p>}
@@ -172,7 +186,7 @@ function PartnerCard({ s, set, patch, done, setExtra }: { setExtra: (v: Partial<
       )}
       {s.partner && (
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <h3 className="text-base font-bold sm:col-span-2">Person 2</h3>
+          <TextField label="Name (freiwillig)" placeholder="Partner/in" value={s.name2} onChange={(v) => set({ name2: v })} />
           <PersonCore s={s} k="p2" patch={patch} done={done} setExtra={setExtra} />
         </div>
       )}
@@ -194,15 +208,15 @@ function ExtraFields({ x, p, stopAge, set, points }: { x: Extra; p: Person; stop
       {x.pauseOn && (
         <div className="grid gap-3 rounded-xl bg-secondary p-3">
           <div className="grid grid-cols-2 gap-3">
-            <NumberField label="Von Alter" value={x.from} onChange={(v) => set({ from: v })} onClear={() => set({ from: null })} />
-            <NumberField label="Bis Alter" value={x.to} onChange={(v) => set({ to: v })} onClear={() => set({ to: null })} />
+            <NumberField required label="Von Alter" value={x.from} onChange={(v) => set({ from: v })} onClear={() => set({ from: null })} />
+            <NumberField required label="Bis Alter" value={x.to} onChange={(v) => set({ to: v })} onClear={() => set({ to: null })} />
           </div>
           {x.fundOn ? (
-            <NumberField label="Rentenzuwachs pro Jahr in dieser Zeit" suffix="€ / Monat" dec={2} value={x.fundGain} onChange={(v) => set({ fundGain: v })} onClear={() => set({ fundGain: null })} />
+            <NumberField required label="Rentenzuwachs pro Jahr in dieser Zeit" suffix="€ / Monat" dec={2} value={x.fundGain} onChange={(v) => set({ fundGain: v })} onClear={() => set({ fundGain: null })} />
           ) : (
-            <NumberField label="Bruttojahresgehalt in dieser Zeit" suffix="€" value={x.salary} onChange={(v) => set({ salary: v })} onClear={() => set({ salary: null })} />
+            <NumberField required label="Bruttojahresgehalt in dieser Zeit" suffix="€" value={x.salary} onChange={(v) => set({ salary: v })} onClear={() => set({ salary: null })} />
           )}
-          <NumberField label="Sparrate in dieser Zeit" suffix="€ / Monat" value={x.rate} onChange={(v) => set({ rate: v })} onClear={() => set({ rate: null })} />
+          <NumberField required label="Sparrate in dieser Zeit" suffix="€ / Monat" value={x.rate} onChange={(v) => set({ rate: v })} onClear={() => set({ rate: null })} />
           {issue && <p className="text-sm font-semibold text-mid">{issue}</p>}
         </div>
       )}
@@ -214,7 +228,7 @@ function ExtraFields({ x, p, stopAge, set, points }: { x: Extra; p: Person; stop
       />
       {x.childrenOn && (
         <div className="grid gap-2 rounded-xl bg-secondary p-3">
-          <NumberField label="Kinder, die noch nicht angerechnet sind" value={x.children} onChange={(v) => set({ children: Math.min(12, v) })} onClear={() => set({ children: null })} />
+          <NumberField required label="Kinder, die noch nicht angerechnet sind" value={x.children} onChange={(v) => set({ children: Math.min(12, v) })} onClear={() => set({ children: null })} />
           <p className="text-sm">
             {x.children ? (
               <>
@@ -242,8 +256,8 @@ function InheritCard({ s, set }: { s: State; set: (p: Partial<State>) => void })
       />
       {s.inheritOn && (
         <div className="mt-3 grid gap-3">
-          <NumberField label="Betrag, dein Anteil" suffix="€" value={s.inheritAmount} onChange={(v) => set({ inheritAmount: v })} onClear={() => set({ inheritAmount: null })} />
-          <NumberField label="Dein Alter dabei" suffix="Jahre" value={s.inheritAge} onChange={(v) => set({ inheritAge: v })} onClear={() => set({ inheritAge: null })} />
+          <NumberField required label="Betrag, dein Anteil" suffix="€" value={s.inheritAmount} onChange={(v) => set({ inheritAmount: v })} onClear={() => set({ inheritAmount: null })} />
+          <NumberField required label="Dein Alter dabei" suffix="Jahre" value={s.inheritAge} onChange={(v) => set({ inheritAge: v })} onClear={() => set({ inheritAge: null })} />
           {issue && <p className="text-sm font-semibold text-mid">{issue}</p>}
         </div>
       )}
@@ -309,12 +323,23 @@ export default function App() {
   const st = settingsOf(s);
   const official = officialValues();
 
-  const core = (s.partner ? [...CORE, ...CORE2] : CORE).filter(
-    (f) => !((s.x1.fundOn && /^p1\.(salary|ep)$/.test(f)) || (s.x2.fundOn && /^p2\.(salary|ep)$/.test(f))),
-  );
-  const open = core.filter((f) => !s.edited.includes(f)).length;
+  const open = openCount(s);
   /** Noch gar nichts eingetragen. */
-  const example = open === core.length;
+  const example = !s.edited.length && !s.partner && !s.inheritOn;
+  const [more, setMore] = useState(0);
+  /** Springt zum nächsten offenen Feld, notfalls in den eingeklappten Bereich. */
+  const nextOpen = () => {
+    const go = () => {
+      const el = document.querySelector<HTMLInputElement>("input[data-open]");
+      if (!el) return false;
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: "center" });
+      return true;
+    };
+    if (go()) return;
+    setMore((n) => n + 1);
+    window.setTimeout(go, 80);
+  };
 
   const now: Trial = { rate: s.p1.rate, retireAge: s.retireAge, wish: s.wish };
   const apply = (t: Trial) =>
@@ -403,16 +428,19 @@ export default function App() {
                       <InfoTip title="Wie sicher ist das?" text={<SafetyExplained />} />
                     </span>
                     <span className="text-right text-base font-bold">
-                      {e.l.word}: {pct(e.success)} von 100
+                      {e.l.word}
                     </span>
                   </div>
                   <SafetyMeter value={e.success} tone={e.l.tone} />
+                  <p className="pb-3 text-base">
+                    In <strong>{pct(e.success)} von 100</strong> Fällen reicht das Geld.
+                  </p>
                   <div className="flex min-h-12 items-center justify-between gap-2 border-t border-border">
                     <span className="flex items-center text-base">
-                      Sparen beenden
-                      <InfoTip title="Sparen beenden" text="Ab diesem Alter musst du nichts mehr zurücklegen, und die Planung bleibt trotzdem solide (mindestens 85 von 100). Das Geld arbeitet bis zum Ruhestand weiter." />
+                      So lange sparen
+                      <InfoTip title="So lange sparen" text="Bis zu diesem Alter musst du noch etwas zurücklegen. Danach kannst du damit aufhören, und die Planung bleibt trotzdem solide (mindestens 85 von 100). Das Geld arbeitet bis zum Ruhestand weiter. „Bis zum Ruhestand“ heißt: Früher aufhören geht mit deinen Zahlen nicht." />
                     </span>
-                    <span className="text-right text-base font-bold">{coastText(e.coast, e.inputs, e.success)}</span>
+                    <span className="text-right text-base font-bold">{coastText(e.coast, e.inputs)}</span>
                   </div>
                   {e.without !== null && (
                     <div className="flex min-h-12 items-center justify-between gap-2 border-t border-border text-base">
@@ -436,11 +464,17 @@ export default function App() {
                 </div>
               </>
             )}
+            {open > 0 && !example && (
+              <button type="button" onClick={nextOpen} className="-mb-2 flex min-h-12 w-full items-center justify-between border-t border-border text-left text-base font-semibold text-primary">
+                <span>{open === 1 ? "Noch 1 Angabe offen" : `Noch ${open} Angaben offen`}</span>
+                <ChevronRight aria-hidden="true" className="h-5 w-5" />
+              </button>
+            )}
           </section>
 
           <Card>
             <h2 className="text-lg font-extrabold">{ok && e.l.tone === "good" ? "Was würde noch mehr bringen?" : "Was hilft am meisten?"}</h2>
-            <p className="text-sm text-muted-foreground">So viele von 100 Verläufen klappen dann</p>
+            <p className="text-sm text-muted-foreground">In so vielen von 100 Fällen reicht es dann</p>
             <div className="mt-1 divide-y divide-border">
               {order.current.map((k) => {
                 const x = ok ? e.levers.find((l) => l.key === k) : undefined;
@@ -502,14 +536,14 @@ export default function App() {
           )}
 
           <Card id="eingaben">
-            <h2 className="text-lg font-extrabold">{s.partner ? "Person 1" : "Meine Zahlen"}</h2>
-            {open > 0 && <p className="text-sm text-muted-foreground">Graue Zahlen sind Platzhalter.</p>}
+            <h2 className="text-lg font-extrabold">Meine Zahlen</h2>
+            {open > 0 && <p className="text-sm text-muted-foreground">Graue Zahlen antippen und ändern.</p>}
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <PersonCore s={s} k="p1" patch={person("p1")} done={done} setExtra={extra("x1")} />
               <NumberField label="Ruhestand mit" suffix="Jahren" value={s.retireAge} onChange={(v) => { setBefore(null); set({ retireAge: v }); }} info={info.retire} onDone={() => done("p1.retire")} example={!s.edited.includes("p1.retire")} />
               <NumberField label={s.partner ? "Wunsch-Einkommen für beide" : "Wunsch-Einkommen im Ruhestand"} suffix="€ / Monat" value={s.wish} onChange={(v) => { setBefore(null); set({ wish: v }); }} info={info.wish} onDone={() => done("p1.wish")} example={!s.edited.includes("p1.wish")} />
             </div>
-            {ok && hints(e.inputs).map((h) => (
+            {ok && hints(e.inputs, partnerName(s)).map((h) => (
               <p key={h} className="mt-3 rounded-xl bg-mid-soft px-3 py-2 text-sm">
                 {h}
               </p>
@@ -521,17 +555,17 @@ export default function App() {
           <InheritCard s={s} set={set} />
 
           <FoldGroup>
-          <Fold title="Weitere Angaben">
+          <Fold title="Weitere Angaben" force={more}>
             <div className="grid gap-3 sm:grid-cols-2">
               <NumberField label="Geld soll reichen bis" suffix="Jahre" value={s.endAge} onChange={(v) => set({ endAge: v })} info="Bis zu diesem Alter soll das Geld reichen. Plane lieber großzügig: Viele leben länger als der Durchschnitt." />
               <NumberField label="Weitere Einkünfte im Ruhestand" suffix="€ / Monat" value={s.otherIncome} onChange={(v) => set({ otherIncome: v })} info="Regelmäßige Einnahmen neben der gesetzlichen Rente, zum Beispiel Betriebsrente oder Miete. In heutiger Kaufkraft und nach Steuern." />
-              {s.partner && <h3 className="text-base font-bold sm:col-span-2">Person 1</h3>}
+              {s.partner && <h3 className="text-base font-bold sm:col-span-2">Du</h3>}
               <FundFields x={s.x1} set={extra("x1")} />
               <PersonMore p={s.p1} patch={person("p1")} fund={s.x1.fundOn} />
               <ExtraFields x={s.x1} p={s.p1} stopAge={Math.max(s.retireAge, s.p1.age)} set={extra("x1")} points={childPoints(toInputs(s).p1, st)} />
               {s.partner && (
                 <>
-                  <h3 className="text-base font-bold sm:col-span-2">Person 2</h3>
+                  <h3 className="text-base font-bold sm:col-span-2">{partnerName(s)}</h3>
                   <PersonMore p={s.p2} patch={person("p2")} fund={s.x2.fundOn} />
                   <ExtraFields x={s.x2} p={s.p2} stopAge={s.p2.age + Math.max(0, s.retireAge - s.p1.age)} set={extra("x2")} points={childPoints(toInputs(s).p2, st)} />
                 </>
@@ -586,11 +620,10 @@ export default function App() {
             <>
               <h2 className="mt-3 text-lg font-extrabold">Genauer hinsehen</h2>
               <FoldGroup>
-              <Fold title="So sicher ist das" note={`${pct(e.success)} von 100`} noteTone={level(e.success).tone}>
-                <SafetyPanel inputs={e.inputs} setSdAcc={(v) => set({ mcSdAcc: v })} setSdWd={(v) => set({ mcSdWd: v })} />
-              </Fold>
               <Fold title="Realistisch gerechnet" note={`${pct(e.success)} von 100`} noteTone={level(e.success).tone}>
                 <ScenarioDetails inputs={e.inputs} sc={REAL} />
+                <h4 className="mt-4 border-t border-border pt-4 text-base font-bold">So sicher ist das</h4>
+                <SafetyPanel inputs={e.inputs} setSdAcc={(v) => set({ mcSdAcc: v })} setSdWd={(v) => set({ mcSdWd: v })} />
               </Fold>
               {e.others.map(({ sc, success }) => (
                 <Fold key={sc.key} title={sc.key === "vorsichtig" ? "Vorsichtig gerechnet" : "Zuversichtlich gerechnet"} note={`${pct(success)} von 100`} noteTone={level(success).tone}>

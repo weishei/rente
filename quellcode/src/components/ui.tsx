@@ -1,4 +1,4 @@
-import { useId, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useState, type CSSProperties, type ReactNode } from "react";
 import { ChevronDown, Minus, Plus } from "lucide-react";
 import { InfoTip } from "./Info";
 import { countSignificant, cursorAfterFormat, formatDeInput, nf, parseDe } from "@/lib/format";
@@ -21,8 +21,11 @@ export function FoldGroup({ children }: { children: ReactNode }) {
 }
 
 /** Aufklappbarer Bereich innerhalb einer FoldGroup. Inhalt wird erst beim Öffnen berechnet. */
-export function Fold({ title, note, noteTone, children }: { title: string; note?: string; noteTone?: Tone; children: ReactNode }) {
+export function Fold({ title, note, noteTone, force = 0, children }: { title: string; note?: string; noteTone?: Tone; /** Jede Erhöhung klappt den Bereich auf. */ force?: number; children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (force) setOpen(true);
+  }, [force]);
   return (
     <section className="px-4">
       <h3>
@@ -145,6 +148,26 @@ export function StepperRow({
         </button>
       </div>
     </div>
+  );
+}
+
+export function TextField({ label, value, placeholder, onChange }: { label: string; value: string; placeholder?: string; onChange: (v: string) => void }) {
+  return (
+    <label className="block text-sm font-medium text-muted-foreground">
+      {label}
+      <input
+        type="text"
+        autoComplete="off"
+        maxLength={20}
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+        }}
+        className="mt-1 h-12 w-full rounded-xl border border-border bg-background px-3 text-right text-lg font-semibold text-foreground outline-none placeholder:text-base placeholder:font-normal placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-ring/30"
+      />
+    </label>
   );
 }
 

@@ -42,7 +42,7 @@ export function CapitalChart({ inputs, results }: { inputs: Inputs; results: Res
   return (
     <div>
       <p className="mb-3 text-sm text-muted-foreground">
-        Bei gleichmäßiger Rendite, heutige Kaufkraft, Alter von Person 1. Gestrichelt: Ruhestandsbeginn.
+        Bei gleichmäßiger Rendite, heutige Kaufkraft, dein Alter. Gestrichelt: Ruhestandsbeginn.
       </p>
       <div className="h-72 w-full">
         <ResponsiveContainer>

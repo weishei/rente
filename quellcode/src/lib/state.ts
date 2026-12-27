@@ -12,18 +12,24 @@ export type Extra = {
   children: number | null;
   fundOn: boolean;
   fundEarned: number | null;
+  /** Erreichte Rente laut vorheriger Mitteilung. Daraus rechnet die App den Zuwachs aus. */
+  fundPrev: number | null;
+  /** true: Zuwachs wird von Hand eingetragen (fundPerYear). */
+  fundDirect: boolean;
   fundPerYear: number | null;
   fundStart: number;
   fundDeduction: number;
   /** Zuwachs je Jahr in der Zeit mit weniger Einkommen. */
   fundGain: number | null;
 };
-const EMPTY: Extra = { pauseOn: false, from: null, to: null, salary: null, rate: null, childrenOn: false, children: null, fundOn: false, fundEarned: null, fundPerYear: null, fundStart: 67, fundDeduction: 27, fundGain: null };
+const EMPTY: Extra = { pauseOn: false, from: null, to: null, salary: null, rate: null, childrenOn: false, children: null, fundOn: false, fundEarned: null, fundPrev: null, fundDirect: false, fundPerYear: null, fundStart: 67, fundDeduction: 27, fundGain: null };
 
 export type State = {
   p1: Person;
   p2: Person;
   partner: boolean;
+  /** Freiwilliger Name der zweiten Person, nur zur Anzeige. */
+  name2: string;
   retireAge: number;
   endAge: number;
   wish: number;
@@ -55,6 +61,7 @@ export const DEFAULT_STATE: State = {
   p1: d.p1,
   p2: d.p2,
   partner: false,
+  name2: "",
   retireAge: d.p1.age + d.years,
   endAge: d.p1.age + d.years + d.duration,
   wish: d.wish,
@@ -110,10 +117,20 @@ export function pauseIssue(x: Extra, age: number, stopAge: number): string | nul
   return null;
 }
 
+/** Zuwachs der Monatsrente je Arbeitsjahr. null = noch nicht bekannt. */
+export function fundGrowth(x: Extra): number | null {
+  if (x.fundDirect) return x.fundPerYear;
+  if (x.fundEarned === null || x.fundPrev === null || x.fundPrev > x.fundEarned) return null;
+  return x.fundEarned - x.fundPrev;
+}
+
 /** Was beim Versorgungswerk noch fehlt. null = vollständig. */
 export function fundIssue(x: Extra): string | null {
-  if (x.fundEarned === null || x.fundPerYear === null)
+  if (x.fundEarned === null || fundGrowth(x) === null) {
+    if (!x.fundDirect && x.fundEarned !== null && x.fundPrev !== null)
+      return "Die ältere Rente ist höher als die neue. Bitte beide Zahlen prüfen.";
     return "Bitte die ersten beiden Felder ausfüllen. Bis dahin zählt der leere Wert als 0.";
+  }
   if (x.fundStart < 60 || x.fundStart > 72) return "Der Beginn muss zwischen 60 und 72 liegen.";
   return null;
 }
@@ -129,7 +146,7 @@ function withExtra(p: Person, x: Extra, stopAge: number, epKnown: boolean): Pers
           ep: epKnown ? p.ep : 0,
           fund: {
             earned: x.fundEarned ?? 0,
-            perYear: x.fundPerYear ?? 0,
+            perYear: fundGrowth(x) ?? 0,
             start: Math.min(72, Math.max(60, Math.round(x.fundStart || 67))),
             deduction: x.fundDeduction,
           },
@@ -169,10 +186,12 @@ export function toInputs(s: State): Inputs {
   };
 }
 
+export const partnerName = (s: State) => s.name2.trim() || "Partner/in";
+
 /** Meldung, solange die Eingaben keine sinnvolle Rechnung erlauben. */
 export function problem(s: State): string | null {
   if (s.p1.age < 15 || s.p1.age > 100) return "Bitte dein Alter eintragen.";
-  if (s.partner && (s.p2.age < 15 || s.p2.age > 100)) return "Bitte das Alter von Person 2 eintragen.";
+  if (s.partner && (s.p2.age < 15 || s.p2.age > 100)) return `Bitte das Alter von ${partnerName(s)} eintragen.`;
   if (!s.wish) return "Bitte dein Wunsch-Einkommen im Ruhestand eintragen.";
   if (s.retireAge < 30 || s.retireAge > 80) return "Bitte ein Ruhestandsalter zwischen 30 und 80 eintragen.";
   if (s.endAge <= Math.max(s.retireAge, s.p1.age) || s.endAge > 115)
@@ -214,6 +233,31 @@ export function migrate(old: any): State {
   return { ...s, p1, p2, overrides, edited, retireAge: p1.age + years, endAge: p1.age + years + duration };
 }
 
+/** Wer den Zuwachs schon von Hand eingetragen hatte, behält ihn. */
+const loadExtra = (x: Partial<Extra> = {}): Extra => ({
+  ...EMPTY,
+  ...x,
+  fundDirect: x.fundDirect ?? (x.fundPerYear != null && x.fundPrev == null),
+});
+
+/** Anzahl der Angaben, die noch Platzhalter oder leer sind. */
+export function openCount(s: State): number {
+  const known = (k: string) => s.edited.includes(k);
+  const person = (keys: string[], x: Extra) => {
+    let n = keys.filter((k) => !known(k) && !(x.fundOn && /\.(salary|ep)$/.test(k))).length;
+    const empty = (...v: (number | null)[]) => v.filter((q) => q === null).length;
+    if (x.fundOn) n += empty(x.fundEarned, x.fundDirect ? x.fundPerYear : x.fundPrev);
+    if (x.pauseOn) n += empty(x.from, x.to, x.fundOn ? x.fundGain : x.salary, x.rate);
+    if (x.childrenOn) n += empty(x.children);
+    return n;
+  };
+  return (
+    person(CORE, s.x1) +
+    (s.partner ? person(CORE2, s.x2) : 0) +
+    (s.inheritOn ? [s.inheritAmount, s.inheritAge].filter((q) => q === null).length : 0)
+  );
+}
+
 export function load(): State {
   try {
     const raw = localStorage.getItem(KEY);
@@ -224,8 +268,8 @@ export function load(): State {
         ...s,
         p1: { ...d.p1, ...s.p1 },
         p2: { ...d.p2, ...s.p2 },
-        x1: { ...EMPTY, ...s.x1 },
-        x2: { ...EMPTY, ...s.x2 },
+        x1: loadExtra(s.x1),
+        x2: loadExtra(s.x2),
       };
     }
     const old = localStorage.getItem(OLD_KEY);

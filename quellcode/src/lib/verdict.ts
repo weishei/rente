@@ -67,16 +67,15 @@ export function verdict(
   };
 }
 
-export function coastText(c: Coast, inputs: Inputs, success: number): string {
-  if (c.stopYear === null) return "Noch nicht möglich";
-  if (c.stopYear === 0) return inputs.years === 0 ? "Schon im Ruhestand" : "Ab sofort möglich";
-  if (c.stopYear >= inputs.years) return "Erst mit dem Ruhestand";
-  void success;
-  return `Ab ${c.stopAge} möglich`;
+/** "So lange sparen": bis zu welchem Alter noch Beiträge nötig sind. */
+export function coastText(c: Coast, inputs: Inputs): string {
+  if (c.stopYear === 0) return "Nicht mehr nötig";
+  if (c.stopYear === null || c.stopYear >= inputs.years) return "Bis zum Ruhestand";
+  return `Bis ${c.stopAge}`;
 }
 
 export type Phase = { from: number; to: number; gap: number };
-/** Zeiträume mit gleichem Bedarf aus dem Ersparten, Alter von Person 1. */
+/** Zeiträume mit gleichem Bedarf aus dem Ersparten, eigenes Alter. */
 export function phases(inputs: Inputs, sc: Scenario): Phase[] {
   const start = inputs.p1.age + inputs.years;
   const out: Phase[] = [];
@@ -88,7 +87,7 @@ export function phases(inputs: Inputs, sc: Scenario): Phase[] {
   return out;
 }
 
-export function hints(inputs: Inputs): string[] {
+export function hints(inputs: Inputs, name2: string): string[] {
   const s = inputs.settings;
   const out: string[] = [];
   const persons = activePersons(inputs);
@@ -96,14 +95,14 @@ export function hints(inputs: Inputs): string[] {
     if (p.fund) {
       if (p.ep > 0 || p.children)
         out.push(
-          `${i === 0 ? "Deine" : "Bei Person 2:"} Punkte aus der gesetzlichen Rente zählen nur mit mindestens 5 Beitragsjahren dort. Der Rechner nimmt an, dass sie zusammenkommen.`,
+          `${i === 0 ? "Deine Punkte" : `Die Punkte von ${name2}`} aus der gesetzlichen Rente zählen nur mit mindestens 5 Beitragsjahren dort. Der Rechner nimmt an, dass sie zusammenkommen.`,
         );
       return;
     }
     if (p.age + inputs.years >= s.regelaltersgrenze) return;
     const n = Math.floor(insuredAtRetirement(p, inputs.years));
     const about = p.insuredYears == null ? "geschätzt " : "";
-    const who = i === 0 ? "Du kommst" : "Person 2 kommt";
+    const who = i === 0 ? "Du kommst" : `${name2} kommt`;
     const start = pensionFor(p, inputs, SCENARIOS[1]!);
     if (n < MIN_INSURED)
       out.push(

@@ -15,9 +15,11 @@ type Props = {
   dec?: number;
   /** Platzhalterwert: wird grau gezeigt, bis das Feld angefasst wurde. */
   example?: boolean;
+  /** Muss ausgefüllt werden. Solange leer, zählt das Feld als offen. */
+  required?: boolean;
 };
 
-export function NumberField({ label, value, onChange, onClear, onDone, info, suffix, placeholder, dec = 0, example }: Props) {
+export function NumberField({ label, value, onChange, onClear, onDone, info, suffix, placeholder, dec = 0, example, required }: Props) {
   const id = useId();
   const ref = useRef<HTMLInputElement>(null);
   const [raw, setRaw] = useState<string | null>(null);
@@ -32,6 +34,7 @@ export function NumberField({ label, value, onChange, onClear, onDone, info, suf
       <div className="flex min-h-12 items-center gap-2 rounded-xl border border-border bg-background px-3 focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/30">
         <input
           id={id}
+          data-open={example || (required && value === null) || undefined}
           ref={ref}
           inputMode={dec > 0 ? "decimal" : "numeric"}
           autoComplete="off"
