@@ -28,7 +28,7 @@ export function ScenarioDetails({ inputs, sc }: { inputs: Inputs; sc: Scenario }
       <Row label="Kapital zum Ruhestand" value={eur(x.r.acc.real)} info="Dein Erspartes zu Beginn des Ruhestands, nach Steuern und in heutiger Kaufkraft, bei gleichmäßiger Rendite." />
       <Row label="Nötiges Kapital" value={eur(x.r.needed)} info="So viel braucht es zu Beginn des Ruhestands, damit das Geld bei gleichmäßiger Rendite genau bis zum geplanten Alter reicht. Für eine solide Planung braucht es mehr." />
       <Row label="Deckungsgrad" value={`${nf(x.r.coverage)} %`} info="Kapital zum Ruhestand geteilt durch nötiges Kapital. 100 % heißt: Es reicht bei gleichmäßiger Rendite. Weil die Börse schwankt, ist das allein noch keine sichere Planung." />
-      <Row label="Rente netto" value={`${eur(x.r.pensionNet)} / Monat`} info="Geschätzte gesetzliche Rente aller Personen nach Krankenversicherung, Pflegeversicherung und Steuern, in heutiger Kaufkraft." />
+      <Row label="Rente netto" value={`${eur(x.r.pensionNet)} / Monat`} info="Geschätzte Rente aller Personen, gesetzlich und aus dem Versorgungswerk, nach Krankenversicherung, Pflegeversicherung und Steuern, in heutiger Kaufkraft." />
       {x.ph.map((p) => (
         <Row
           key={p.from}

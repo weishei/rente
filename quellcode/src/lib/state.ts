@@ -10,8 +10,15 @@ export type Extra = {
   rate: number | null;
   childrenOn: boolean;
   children: number | null;
+  fundOn: boolean;
+  fundEarned: number | null;
+  fundPerYear: number | null;
+  fundStart: number;
+  fundDeduction: number;
+  /** Zuwachs je Jahr in der Zeit mit weniger Einkommen. */
+  fundGain: number | null;
 };
-const EMPTY: Extra = { pauseOn: false, from: null, to: null, salary: null, rate: null, childrenOn: false, children: null };
+const EMPTY: Extra = { pauseOn: false, from: null, to: null, salary: null, rate: null, childrenOn: false, children: null, fundOn: false, fundEarned: null, fundPerYear: null, fundStart: 67, fundDeduction: 27, fundGain: null };
 
 export type State = {
   p1: Person;
@@ -95,7 +102,7 @@ export function inheritIssue(s: State): string | null {
 
 /** Warum die Zeit mit weniger Einkommen noch nicht mitzählt. null = zählt mit. */
 export function pauseIssue(x: Extra, age: number, stopAge: number): string | null {
-  if (x.from === null || x.to === null || x.salary === null || x.rate === null)
+  if (x.from === null || x.to === null || (x.fundOn ? x.fundGain : x.salary) === null || x.rate === null)
     return "Zählt erst, wenn alle vier Felder ausgefüllt sind. 0 ist erlaubt.";
   if (x.to <= x.from) return "„Bis Alter“ muss größer sein als „Von Alter“.";
   if (x.to <= age) return "Diese Zeit liegt in der Vergangenheit. Ihre Punkte stehen schon in der Renteninformation.";
@@ -103,12 +110,34 @@ export function pauseIssue(x: Extra, age: number, stopAge: number): string | nul
   return null;
 }
 
-function withExtra(p: Person, x: Extra, stopAge: number): Person {
+/** Was beim Versorgungswerk noch fehlt. null = vollständig. */
+export function fundIssue(x: Extra): string | null {
+  if (x.fundEarned === null || x.fundPerYear === null)
+    return "Bitte die ersten beiden Felder ausfüllen. Bis dahin zählt der leere Wert als 0.";
+  if (x.fundStart < 60 || x.fundStart > 72) return "Der Beginn muss zwischen 60 und 72 liegen.";
+  return null;
+}
+
+function withExtra(p: Person, x: Extra, stopAge: number, epKnown: boolean): Person {
   return {
     ...p,
+    // Mit Versorgungswerk bringt das Gehalt keine Entgeltpunkte. Es zählen nur eigene Punkte von früher.
+    ...(x.fundOn
+      ? {
+          salary: 0,
+          salaryAfter: null,
+          ep: epKnown ? p.ep : 0,
+          fund: {
+            earned: x.fundEarned ?? 0,
+            perYear: x.fundPerYear ?? 0,
+            start: Math.min(72, Math.max(60, Math.round(x.fundStart || 67))),
+            deduction: x.fundDeduction,
+          },
+        }
+      : { fund: null }),
     pause:
       x.pauseOn && !pauseIssue(x, p.age, stopAge)
-        ? { from: x.from!, to: x.to!, salary: x.salary!, rate: x.rate! }
+        ? { from: x.from!, to: x.to!, salary: x.fundOn ? 0 : x.salary!, rate: x.rate!, fundGain: x.fundGain ?? 0 }
         : null,
     children: x.childrenOn ? whole(x.children ?? 0, 12) : 0,
   };
@@ -130,8 +159,8 @@ export function toInputs(s: State): Inputs {
     taxMode: s.taxMode,
     mcSdAcc: s.mcSdAcc,
     mcSdWd: s.mcSdWd,
-    p1: withExtra({ ...s.p1, age }, s.x1, age + years),
-    p2: withExtra({ ...s.p2, age: age2 }, s.x2, age2 + years),
+    p1: withExtra({ ...s.p1, age }, s.x1, age + years, s.edited.includes("p1.ep")),
+    p2: withExtra({ ...s.p2, age: age2 }, s.x2, age2 + years, s.edited.includes("p2.ep")),
     inherit:
       s.inheritOn && !inheritIssue(s) ? { amount: s.inheritAmount!, year: s.inheritAge! - age } : null,
     years,

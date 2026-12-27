@@ -3,7 +3,7 @@ import { Moon, RotateCcw, Sun } from "lucide-react";
 import { SCENARIOS, computeAll, childPoints, insuredToday, officialValues, outdated, type Inputs, type Person, type Settings } from "@/lib/pension";
 import { coastAge, extraRateForTarget, levers, simulate } from "@/lib/sim";
 import { coastText, hints, level, pct, phases, verdict } from "@/lib/verdict";
-import { CORE, CORE2, DEFAULT_STATE, inheritIssue, load, loadDark, pauseIssue, problem, save, saveDark, settingsOf, toInputs, type Extra, type State } from "@/lib/state";
+import { CORE, CORE2, DEFAULT_STATE, fundIssue, inheritIssue, load, loadDark, pauseIssue, problem, save, saveDark, settingsOf, toInputs, type Extra, type State } from "@/lib/state";
 import { eur, nf } from "@/lib/format";
 import { InfoProvider, InfoTip } from "@/components/Info";
 import { NumberField } from "@/components/NumberField";
@@ -49,32 +49,77 @@ const info = {
   salaryAfter: "Nur wichtig für „Sparen beenden“: das Bruttojahresgehalt ab dem Zeitpunkt, ab dem nichts mehr gespart wird, zum Beispiel bei Teilzeit. Leer heißt: Das Gehalt bleibt gleich.",
 };
 
-function PersonCore({ s, k, patch, done }: { s: State; k: "p1" | "p2"; patch: (p: Partial<Person>) => void; done: (f: string) => void }) {
+/** Versorgungswerk statt gesetzlicher Rente, z. B. bei Anwältinnen, Ärzten oder Architekten. */
+function FundFields({ x, set }: { x: Extra; set: (v: Partial<Extra>) => void }) {
+  const issue = fundIssue(x);
+  return (
+    <div className="grid gap-2 sm:col-span-2">
+      <Toggle
+        label="Rente vom Versorgungswerk"
+        info="Für Berufe mit eigenem Versorgungswerk, zum Beispiel Anwältinnen, Ärzte oder Architektinnen. Das Gehalt bringt dann keine Entgeltpunkte mehr. Stattdessen zählt die Rente vom Versorgungswerk."
+        checked={x.fundOn}
+        onChange={(v) => set({ fundOn: v })}
+      />
+      {x.fundOn && (
+        <div className="grid gap-3 rounded-xl bg-secondary p-3">
+          <NumberField label="Bisher erreichte Rente" suffix="€ / Monat" value={x.fundEarned} onChange={(v) => set({ fundEarned: v })} onClear={() => set({ fundEarned: null })} info="Die Monatsrente (brutto), die schon sicher wäre, wenn ab heute nichts mehr eingezahlt würde. Sie steht in der jährlichen Mitteilung des Versorgungswerks, oft als Anwartschaft. Steht dort ein Jahresbetrag, teile ihn durch 12." />
+          <NumberField label="Zuwachs pro Arbeitsjahr" suffix="€ / Monat" dec={2} value={x.fundPerYear} onChange={(v) => set({ fundPerYear: v })} onClear={() => set({ fundPerYear: null })} info="Um wie viel die Monatsrente mit jedem weiteren Arbeitsjahr steigt. Am einfachsten: die erreichte Rente aus zwei aufeinanderfolgenden Mitteilungen voneinander abziehen. Nimm nicht die Hochrechnung bis 67, sonst wird bei frühem Ruhestand zu viel gerechnet." />
+          <NumberField label="Rente beginnt mit" suffix="Jahren" value={x.fundStart} onChange={(v) => set({ fundStart: v })} info="Meist 67. Früher geht oft mit Abschlägen. Die rechnet die App nicht selbst aus, trag dann die gekürzten Beträge ein." />
+          <SliderField label="Abzüge von dieser Rente" suffix="%" dec={0} min={0} max={50} step={1} value={x.fundDeduction} onChange={(v) => set({ fundDeduction: v })} info="Krankenkasse, Pflege und Steuern. Höher als bei der gesetzlichen Rente, weil gesetzlich Versicherte den Krankenkassenbeitrag hier allein tragen. 27 % sind eine grobe Annahme. Bei privater Krankenversicherung kann es ganz anders sein." />
+          {issue && <p className="text-sm font-semibold text-mid">{issue}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PersonCore({ s, k, patch, done, setExtra }: { s: State; k: "p1" | "p2"; patch: (p: Partial<Person>) => void; done: (f: string) => void; setExtra: (v: Partial<Extra>) => void }) {
   const p = s[k];
+  const x = k === "p1" ? s.x1 : s.x2;
+  const epKnown = s.edited.includes(`${k}.ep`);
   const f = (name: string) => ({ onDone: () => done(`${k}.${name}`), example: !s.edited.includes(`${k}.${name}`) });
   return (
     <>
       <NumberField label="Alter" suffix="Jahre" value={p.age} onChange={(v) => patch({ age: v })} info={k === "p1" ? info.age : undefined} {...f("age")} />
-      <NumberField label="Bruttojahresgehalt" suffix="€" value={p.salary} onChange={(v) => patch({ salary: v })} info={info.salary} {...f("salary")} />
-      <NumberField label="Entgeltpunkte bisher" dec={2} value={p.ep} onChange={(v) => patch({ ep: v })} info={info.ep} {...f("ep")} />
+      {k === "p2" && <FundFields x={x} set={setExtra} />}
+      {!x.fundOn && <NumberField label="Bruttojahresgehalt" suffix="€" value={p.salary} onChange={(v) => patch({ salary: v })} info={info.salary} {...f("salary")} />}
+      {x.fundOn ? (
+        <NumberField
+          label="Entgeltpunkte von früher"
+          placeholder="keine"
+          dec={2}
+          value={epKnown ? p.ep : null}
+          onChange={(v) => {
+            patch({ ep: v });
+            done(`${k}.ep`);
+          }}
+          info="Nur falls vor dem Versorgungswerk schon in die gesetzliche Rente eingezahlt wurde. Das zählt nur, wenn dort insgesamt mindestens 5 Beitragsjahre zusammenkommen. Sonst leer lassen."
+        />
+      ) : (
+        <NumberField label="Entgeltpunkte bisher" dec={2} value={p.ep} onChange={(v) => patch({ ep: v })} info={info.ep} {...f("ep")} />
+      )}
       <NumberField label="Vorhandenes Kapital" suffix="€" value={p.capital} onChange={(v) => patch({ capital: v })} info={info.capital} {...f("capital")} />
       <NumberField label="Sparrate im Monat" suffix="€" value={p.rate} onChange={(v) => patch({ rate: v })} info={info.rate} {...f("rate")} />
     </>
   );
 }
 
-function PersonMore({ p, patch }: { p: Person; patch: (p: Partial<Person>) => void }) {
+function PersonMore({ p, patch, fund }: { p: Person; patch: (p: Partial<Person>) => void; fund: boolean }) {
   return (
     <>
       <NumberField label="Kursgewinn im Kapital" suffix="€" value={p.gain} onChange={(v) => patch({ gain: v })} info={info.gain} />
       <NumberField label="Sparrate steigt pro Jahr um" suffix="%" dec={1} value={p.growth} onChange={(v) => patch({ growth: v })} info={info.growth} />
+      {!fund && (
+        <>
       <NumberField label="Versicherungsjahre bisher" suffix="Jahre" placeholder={`geschätzt ${nf(insuredToday({ ...p, insuredYears: null }))}`} value={p.insuredYears ?? null} onChange={(v) => patch({ insuredYears: Math.min(60, v) })} onClear={() => patch({ insuredYears: null })} info={info.insured} />
       <NumberField label="Gehalt nach dem Sparen" suffix="€" placeholder="bleibt gleich" value={p.salaryAfter ?? null} onChange={(v) => patch({ salaryAfter: v })} onClear={() => patch({ salaryAfter: null })} info={info.salaryAfter} />
+        </>
+      )}
     </>
   );
 }
 
-function PartnerCard({ s, set, patch, done }: { s: State; set: (p: Partial<State>) => void; patch: (p: Partial<Person>) => void; done: (f: string) => void }) {
+function PartnerCard({ s, set, patch, done, setExtra }: { setExtra: (v: Partial<Extra>) => void; s: State; set: (p: Partial<State>) => void; patch: (p: Partial<Person>) => void; done: (f: string) => void }) {
   const [asking, setAsking] = useState(false);
   const [together, setTogether] = useState<number | null>(null);
   const [error, setError] = useState(false);
@@ -128,7 +173,7 @@ function PartnerCard({ s, set, patch, done }: { s: State; set: (p: Partial<State
       {s.partner && (
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <h3 className="text-base font-bold sm:col-span-2">Person 2</h3>
-          <PersonCore s={s} k="p2" patch={patch} done={done} />
+          <PersonCore s={s} k="p2" patch={patch} done={done} setExtra={setExtra} />
         </div>
       )}
     </Card>
@@ -152,7 +197,11 @@ function ExtraFields({ x, p, stopAge, set, points }: { x: Extra; p: Person; stop
             <NumberField label="Von Alter" value={x.from} onChange={(v) => set({ from: v })} onClear={() => set({ from: null })} />
             <NumberField label="Bis Alter" value={x.to} onChange={(v) => set({ to: v })} onClear={() => set({ to: null })} />
           </div>
-          <NumberField label="Bruttojahresgehalt in dieser Zeit" suffix="€" value={x.salary} onChange={(v) => set({ salary: v })} onClear={() => set({ salary: null })} />
+          {x.fundOn ? (
+            <NumberField label="Rentenzuwachs pro Jahr in dieser Zeit" suffix="€ / Monat" dec={2} value={x.fundGain} onChange={(v) => set({ fundGain: v })} onClear={() => set({ fundGain: null })} />
+          ) : (
+            <NumberField label="Bruttojahresgehalt in dieser Zeit" suffix="€" value={x.salary} onChange={(v) => set({ salary: v })} onClear={() => set({ salary: null })} />
+          )}
           <NumberField label="Sparrate in dieser Zeit" suffix="€ / Monat" value={x.rate} onChange={(v) => set({ rate: v })} onClear={() => set({ rate: null })} />
           {issue && <p className="text-sm font-semibold text-mid">{issue}</p>}
         </div>
@@ -260,7 +309,9 @@ export default function App() {
   const st = settingsOf(s);
   const official = officialValues();
 
-  const core = s.partner ? [...CORE, ...CORE2] : CORE;
+  const core = (s.partner ? [...CORE, ...CORE2] : CORE).filter(
+    (f) => !((s.x1.fundOn && /^p1\.(salary|ep)$/.test(f)) || (s.x2.fundOn && /^p2\.(salary|ep)$/.test(f))),
+  );
   const open = core.filter((f) => !s.edited.includes(f)).length;
   /** Noch gar nichts eingetragen. */
   const example = open === core.length;
@@ -454,7 +505,7 @@ export default function App() {
             <h2 className="text-lg font-extrabold">{s.partner ? "Person 1" : "Meine Zahlen"}</h2>
             {open > 0 && <p className="text-sm text-muted-foreground">Graue Zahlen sind Platzhalter.</p>}
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              <PersonCore s={s} k="p1" patch={person("p1")} done={done} />
+              <PersonCore s={s} k="p1" patch={person("p1")} done={done} setExtra={extra("x1")} />
               <NumberField label="Ruhestand mit" suffix="Jahren" value={s.retireAge} onChange={(v) => { setBefore(null); set({ retireAge: v }); }} info={info.retire} onDone={() => done("p1.retire")} example={!s.edited.includes("p1.retire")} />
               <NumberField label={s.partner ? "Wunsch-Einkommen für beide" : "Wunsch-Einkommen im Ruhestand"} suffix="€ / Monat" value={s.wish} onChange={(v) => { setBefore(null); set({ wish: v }); }} info={info.wish} onDone={() => done("p1.wish")} example={!s.edited.includes("p1.wish")} />
             </div>
@@ -465,7 +516,7 @@ export default function App() {
             ))}
           </Card>
 
-          <PartnerCard s={s} set={(p) => { setBefore(null); set(p); }} patch={person("p2")} done={done} />
+          <PartnerCard s={s} set={(p) => { setBefore(null); set(p); }} patch={person("p2")} done={done} setExtra={extra("x2")} />
 
           <InheritCard s={s} set={set} />
 
@@ -475,12 +526,13 @@ export default function App() {
               <NumberField label="Geld soll reichen bis" suffix="Jahre" value={s.endAge} onChange={(v) => set({ endAge: v })} info="Bis zu diesem Alter soll das Geld reichen. Plane lieber großzügig: Viele leben länger als der Durchschnitt." />
               <NumberField label="Weitere Einkünfte im Ruhestand" suffix="€ / Monat" value={s.otherIncome} onChange={(v) => set({ otherIncome: v })} info="Regelmäßige Einnahmen neben der gesetzlichen Rente, zum Beispiel Betriebsrente oder Miete. In heutiger Kaufkraft und nach Steuern." />
               {s.partner && <h3 className="text-base font-bold sm:col-span-2">Person 1</h3>}
-              <PersonMore p={s.p1} patch={person("p1")} />
+              <FundFields x={s.x1} set={extra("x1")} />
+              <PersonMore p={s.p1} patch={person("p1")} fund={s.x1.fundOn} />
               <ExtraFields x={s.x1} p={s.p1} stopAge={Math.max(s.retireAge, s.p1.age)} set={extra("x1")} points={childPoints(toInputs(s).p1, st)} />
               {s.partner && (
                 <>
                   <h3 className="text-base font-bold sm:col-span-2">Person 2</h3>
-                  <PersonMore p={s.p2} patch={person("p2")} />
+                  <PersonMore p={s.p2} patch={person("p2")} fund={s.x2.fundOn} />
                   <ExtraFields x={s.x2} p={s.p2} stopAge={s.p2.age + Math.max(0, s.retireAge - s.p1.age)} set={extra("x2")} points={childPoints(toInputs(s).p2, st)} />
                 </>
               )}

@@ -93,6 +93,13 @@ export function hints(inputs: Inputs): string[] {
   const out: string[] = [];
   const persons = activePersons(inputs);
   persons.forEach((p, i) => {
+    if (p.fund) {
+      if (p.ep > 0 || p.children)
+        out.push(
+          `${i === 0 ? "Deine" : "Bei Person 2:"} Punkte aus der gesetzlichen Rente zählen nur mit mindestens 5 Beitragsjahren dort. Der Rechner nimmt an, dass sie zusammenkommen.`,
+        );
+      return;
+    }
     if (p.age + inputs.years >= s.regelaltersgrenze) return;
     const n = Math.floor(insuredAtRetirement(p, inputs.years));
     const about = p.insuredYears == null ? "geschätzt " : "";

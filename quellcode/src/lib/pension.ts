@@ -11,7 +11,12 @@ export type Person = {
   /** Bruttojahresgehalt, sobald nicht mehr gespart wird. null = Gehalt bleibt gleich. */
   salaryAfter?: number | null;
   /** Zeit mit weniger Einkommen, Alter dieser Person, "to" zählt nicht mehr mit. */
-  pause?: { from: number; to: number; salary: number; rate: number } | null;
+  pause?: { from: number; to: number; salary: number; rate: number; fundGain?: number } | null;
+  /**
+   * Versorgungswerk statt gesetzlicher Rente. Beträge brutto im Monat, heutige Kaufkraft:
+   * bisher erreicht, Zuwachs je weiterem Arbeitsjahr, Beginn (Alter), eigener Abzug in Prozent.
+   */
+  fund?: { earned: number; perYear: number; start: number; deduction: number } | null;
   /** Kinder, deren Erziehungszeit noch nicht in den Entgeltpunkten steckt. */
   children?: number;
   /** Versicherungsjahre bis heute. null/fehlt = geschätzt ab dem 17. Geburtstag. */
@@ -260,9 +265,9 @@ export function pensionFor(p: Person, inputs: Inputs, sc: Scenario): Pension {
   const s = inputs.settings;
   const rentenalter = p.age + inputs.years;
   const earliest =
-    insuredAtRetirement(p, inputs.years) >= MIN_INSURED ? s.fruehesterRentenbeginn : s.regelaltersgrenze;
+    !p.fund && insuredAtRetirement(p, inputs.years) >= MIN_INSURED ? s.fruehesterRentenbeginn : s.regelaltersgrenze;
   const startAge = Math.max(rentenalter, earliest);
-  const ep = p.ep + childPoints(p, s) + (p.futurePoints ?? futurePoints(p, inputs.years, s));
+  const ep = p.ep + childPoints(p, s) + (p.fund ? 0 : (p.futurePoints ?? futurePoints(p, inputs.years, s)));
   const diffMonths = (startAge - s.regelaltersgrenze) * 12;
   let zf = 1;
   if (diffMonths < 0) zf = 1 - 0.003 * Math.min(Math.abs(diffMonths), 48);
@@ -272,8 +277,26 @@ export function pensionFor(p: Person, inputs: Inputs, sc: Scenario): Pension {
   return { startAge, entgeltpunkte: ep, zugangsfaktor: zf, brutto, netto };
 }
 
+/** Rente aus dem Versorgungswerk. Der Abschlag des Szenarios gilt auch hier. */
+export function fundPension(p: Person, inputs: Inputs, sc: Scenario): Pension {
+  const f = p.fund!;
+  let brutto = f.earned;
+  for (let y = 0; y < inputs.years; y++) brutto += inPause(p, y) ? (p.pause!.fundGain ?? 0) : f.perYear;
+  brutto *= 1 - sc.abschlag / 100;
+  return {
+    startAge: Math.max(f.start, p.age + inputs.years),
+    entgeltpunkte: 0,
+    zugangsfaktor: 1,
+    brutto,
+    netto: brutto * (1 - f.deduction / 100),
+  };
+}
+
 export function pensions(inputs: Inputs, sc: Scenario) {
-  return activePersons(inputs).map((p) => ({ person: p, ...pensionFor(p, inputs, sc) }));
+  return activePersons(inputs).flatMap((p) => {
+    const own = { person: p, ...pensionFor(p, inputs, sc) };
+    return p.fund ? [own, { person: p, ...fundPension(p, inputs, sc) }] : [own];
+  });
 }
 
 // --- 5) Entnahmephase -----------------------------------------------------
@@ -321,7 +344,7 @@ export function withdraw(
     }
     let income = inputs.otherIncome;
     list.forEach((x, idx) => {
-      const ageNow = (persons[idx]?.age ?? 0) + inputs.years + m / 12;
+      const ageNow = x.person.age + inputs.years + m / 12;
       if (ageNow >= (startAges[idx] ?? 0) - 1e-9) income += x.netto;
     });
     const need = Math.max(0, inputs.wish - income);
